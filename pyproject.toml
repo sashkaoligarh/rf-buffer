@@ -1,0 +1,20 @@
+[project]
+name = "rfbuffer"
+version = "1.0.1"
+description = "Background Speed buffer with Windows settings for Cerberus"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+desktop = ["pyside6-essentials>=6.8,<6.10"]
+build = ["pyinstaller>=6.22,<7", "pillow>=12,<13"]
+
+[project.scripts]
+rfbuffer = "rfbuffer.__main__:main"
+
+[project.gui-scripts]
+rfbuffer-settings = "rfbuffer.desktop:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

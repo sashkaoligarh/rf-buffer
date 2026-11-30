@@ -1,0 +1,31 @@
+# RFBuffer
+
+## Scope
+
+Build the background Speed buffer and Windows settings application specified in README.md. The user expanded scope to any selected caster name on verified Cerberus clients. Keep the original sibling `../rfoverlay` application intact. Respond to the user in Russian.
+
+User requirements: Espada/Espadaa only; incoming whispers and white/local chat; case-insensitive substring matching for вв, ускорение, velo, velocity, speed, dd, мудщ (the last two cover the wrong keyboard layout); F5 / row 1 / slot 5; never take focus or control away from oligarh.
+
+Both repeat_interval and cast_interval are 1 second, as explicitly requested. Skip requests when Speed is observed in the target's active effects; unknown/unreadable effect state blocks attempts. Prefer a verified local recipient client for effects (target_client); bind its PID/avatar/name/actor ID and map on each observation and revalidate read-only in the action DLL. The partial jastip_view can contain stale positives after a map change, as well as missing effects outside a party. Do not replace live effect reads with a guessed buff-duration timer.
+
+## Current implementation
+
+Production desktop: `rfbuffer/desktop.py`, `tools/desktop_entry.py`, `RFBuffer.spec`, `tools/build_windows.py`. Frozen EXE defaults to settings UI; `--worker` routes to the existing CLI without loading Qt. Desktop settings/runtime live in `%LOCALAPPDATA%/RFBuffer`, with separate hashed directories per character. Repository diagnostics stay under ignored `out/`. Fresh packages contain no selected character or personal runtime. Closing the window stops its own worker gracefully; minimize keeps it running. Identify worker status by run_id, fresh updated_at, actual process and selected name, never an old status file alone.
+
+Any configured caster is allowed; Source verifies the live name each read, and IPC v3 (132 bytes, magic 0x52464133) binds actual casterName, avatar and avatarId for native revalidation. Python/native protocol must be rebuilt together. Keep row 1 / slot 5, guild filters and existing effect checks. GUI lifecycle smoke test: `tools/check_desktop.py` uses an absent test name and never casts. The generic caster path has unit coverage; do not claim live casts on arbitrary names were verified.
+
+Read README.md and knowledge/progress.md before continuing. Default mode is monitor-only; `--cast` / `launch_buffer.cmd` enables the background buffer. Do not describe an attempted key press, diagnostic callback or queued request as a successful cast. Runtime results remain `invoked_unconfirmed`; a specific trial on oligarh was confirmed by the user.
+
+Live process IDs, HWNDs and actor pointers expire. Discover windows and verify the actual character every time. Retain executable SHA-256 and code-fingerprint checks; do not infer layout compatibility from the filename. The Python reader requires only QUERY_LIMITED_INFORMATION and VM_READ.
+
+On 2026-11-30 the user approved the ping-only diagnostic and then explicitly authorized gameplay trials: «да, все попытки разрешаю». Do not ask again for these attempts. Ping callbacks passed with JASTIP active and with verified oligarh active. The separate action DLL invoked Speed on oligarh in the background, and the user confirmed the buff appeared/refreshed. Keep the ping-only DLL separate from gameplay code. User confirmation of this trial is not automatic server confirmation of every future cast.
+
+Current release is `C:/Users/Oleksandr/Downloads/RFBuffer-1.0.1/RFBuffer/RFBuffer.exe`; production GUI is running with JASTIP settings as of the latest recorded check. Revalidate live state each time. `out/status.json` is the old source-run status; use LocalAppData workers status for the GUI. `out/production-session.json` records its path, not a permanent PID. ZIP in the release parent directory contains fresh settings; the current user's settings are separate in LocalAppData.
+
+Desktop 1.0.1 uses `desktop_widgets.py`: frameless shell, custom titlebar, native user-initiated move/resize, styled character popup, and explicit +/- steppers. Pause step is 0.1 s (minimum 1 s); TTL step is 1 s. Number input accepts dot/comma, holds repeat, limits disable buttons, wheel changes are ignored. Configuration stays locked while the worker runs, with a visible explanation. `tools/check_controls.py` exercises hidden Qt controls without starting a worker; `tools/check_desktop.py` covers the worker lifecycle. Keep the graceful close path and WA_ShowWithoutActivating when changing window chrome.
+
+## Validation
+
+Use Python 3.12+ for unit tests: `python -m unittest discover -s tests -v`. Use Windows Python for Win32 interaction. `tools/check_probe.py` tests only our disposable helper process. Do not replace it with a live game test silently.
+
+Do not log full chats or retain broad process-memory dumps in the repository. Runtime artifacts belong under ignored `out/`. Keep observed facts, hypotheses and unfinished work distinct in knowledge files.

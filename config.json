@@ -1,0 +1,13 @@
+{
+  "character": "JASTIP",
+  "guilds": ["Espada", "Espadaa"],
+  "keywords": ["вв", "ускорение", "velo", "velocity", "speed", "dd", "мудщ"],
+  "hotkey": "F5",
+  "hotbar_row": 1,
+  "hotbar_slot": 5,
+  "request_ttl": 20.0,
+  "repeat_interval": 1.0,
+  "cast_interval": 1.0,
+  "poll_interval": 0.2,
+  "max_queue": 64
+}
