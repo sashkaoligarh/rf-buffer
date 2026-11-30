@@ -2,16 +2,31 @@
 import argparse
 import hashlib
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import zipfile
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def release_version(build_id=None):
+    """One version source; unique CI tags also distinguish workflow reruns."""
+    base = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", base):
+        raise ValueError("Project version must be MAJOR.MINOR.PATCH")
+    if build_id is None:
+        return base
+    if not re.fullmatch(r"[1-9]\d*\.[1-9]\d*", build_id):
+        raise ValueError("--build-id must be RUN_NUMBER.RUN_ATTEMPT (positive integers)")
+    return f"{base}-build.{build_id}"
 
 
 def make_icon():
@@ -39,12 +54,18 @@ def make_icon():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--build-id", help="GitHub run number and attempt, e.g. 12.1")
+    parser.add_argument("--github-output", type=Path, help="Write release metadata for the next Actions job")
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("Use Windows Python 3.12+")
     destination = args.output.resolve()
     if destination.exists():
         parser.error("Output exists; choose a new directory")
+    try:
+        package_version = release_version(args.build_id)
+    except ValueError as error:
+        parser.error(str(error))
     for name in ("RFBufferAction32.exe", "RFBufferAction32.dll"):
         if not (ROOT / "out/action" / name).is_file():
             parser.error("Build native action first: tools\\build_action.cmd")
@@ -66,7 +87,7 @@ def main():
         shutil.copy2(result, ROOT / "out/build/frozen-smoke.json")
         shutil.copy2(result.with_suffix(".png"), ROOT / "out/build/frozen-settings.png")
         (package / "README.txt").write_text(
-            "RFBuffer 1.0.1 — Ускорение для Cerberus\n\n"
+            f"RFBuffer {package_version} — Ускорение для Cerberus\n\n"
             "Распакуйте весь ZIP и запустите RFBuffer.exe. Python не требуется.\n"
             "Папка _internal должна оставаться рядом с EXE.\n"
             "Выберите своего персонажа-баффера или введите его имя.\n"
@@ -89,7 +110,9 @@ def main():
             "Если его клиент открыт локально, используется собственный полный список эффектов.\n",
             encoding="utf-8-sig")
         (package / "build-info.json").write_text(json.dumps({
-            "application": "RFBuffer", "version": "1.0.1", "built_utc": datetime.now(UTC).isoformat(),
+            "application": "RFBuffer", "version": package_version, "built_utc": datetime.now(UTC).isoformat(),
+            "source_commit": os.environ.get("GITHUB_SHA"),
+            "build_id": args.build_id,
             "python": sys.version, "settings": "fresh", "ipc": 3,
             "dependencies": {name: version(name) for name in ("pyinstaller", "pyside6-essentials", "pillow")},
         }, indent=2), encoding="utf-8")
@@ -100,7 +123,7 @@ def main():
                     digest = hashlib.file_digest(stream, "sha256").hexdigest()
                 hashes.append(f"{digest}  {path.relative_to(package).as_posix()}")
         (package / "SHA256SUMS.txt").write_text("\n".join(hashes) + "\n", encoding="ascii")
-        archive = stage / "RFBuffer-1.0.1-windows-x64.zip"
+        archive = stage / f"RFBuffer-{package_version}-windows-x64.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
             for path in sorted(package.rglob("*")):
                 if path.is_file():
@@ -111,6 +134,9 @@ def main():
         with (destination / archive.name).open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         (destination / (archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+    if args.github_output:
+        with args.github_output.open("a", encoding="utf-8") as stream:
+            stream.write(f"version={package_version}\ntag=v{package_version}\n")
     print(str(destination / "RFBuffer/RFBuffer.exe"))
     print(str(destination / archive.name))
 

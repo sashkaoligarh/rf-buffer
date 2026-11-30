@@ -29,3 +29,9 @@ Desktop 1.0.1 uses `desktop_widgets.py`: frameless shell, custom titlebar, nativ
 Use Python 3.12+ for unit tests: `python -m unittest discover -s tests -v`. Use Windows Python for Win32 interaction. `tools/check_probe.py` tests only our disposable helper process. Do not replace it with a live game test silently.
 
 Do not log full chats or retain broad process-memory dumps in the repository. Runtime artifacts belong under ignored `out/`. Keep observed facts, hypotheses and unfinished work distinct in knowledge files.
+
+## Public repository and automated releases
+
+Origin is https://github.com/sashkaoligarh/rf-buffer; default branch main. The user requested publishing the README and Windows build/release automation. `.github/workflows/windows-release.yml` builds on Windows Server 2022 and publishes only main pushes/manual runs after unit, disposable-helper, GUI and frozen-EXE tests. PRs build without release permissions. Never add live-game tests to CI. Build-tool constraints are in requirements-build.txt; official actions are pinned by commit SHA.
+
+Project version comes from pyproject.toml only. `tools/build_windows.py --build-id RUN_NUMBER.RUN_ATTEMPT --github-output PATH` creates unique CI versions/tags and emits job outputs after successful packaging. A separate release job checks SHA-256, uploads draft assets, then publishes Latest. No manual PAT is required by the workflow. Public user docs belong in README.md, developer details in docs/DEVELOPMENT.md; the screenshot in docs/assets/settings.png is a fresh, empty UI without personal runtime data.

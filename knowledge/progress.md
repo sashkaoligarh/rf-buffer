@@ -116,3 +116,13 @@ Native v2 собран с /W4 /WX и прошёл отрицательные п�
 Артефакты: C:\Users\Oleksandr\Downloads\RFBuffer-1.0.1\RFBuffer\RFBuffer.exe и RFBuffer-1.0.1-windows-x64.zip (36.3 MiB) в родительской папке. SHA-256 ZIP: b06ec43b6f33d3a27def461cf07fbb93516d4101417a11ce86cae095dace0859.
 
 В 15:52 UTC старое окно 1.0.0 обнаружено заново по заголовку и проверенному пути процесса, закрыто через WM_CLOSE с ожиданием штатной остановки worker. После сохранения настроек запущен 1.0.1 и возобновлён существовавший активный запуск JASTIP. Подтверждены живые GUI/worker, новый run_id, продвижение updated_at, mode buffer, casting_enabled true, отсутствие native caption и неизменность foreground. Текущий путь состояния — в out/production-session.json; PID не сохранять как постоянную привязку. Новый игровой каст этой проверкой не подтверждался.
+
+## Публичный README и GitHub Releases — 2026-11-30
+
+Пользователь подключил публичный origin https://github.com/sashkaoligarh/rf-buffer и попросил README и автоматические Windows-релизы после push в main. При первичной проверке локально был commit 93223a1, удалённый репозиторий был пустым; Actions включены. Существующее подключение gh имеет доступ к репозиторию и workflow, нового секрета не требуется.
+
+README оформлен с логотипом, значками статуса/release, ссылкой на скачивание, реальным снимком чистого GUI и инструкцией. Технические подробности вынесены в docs/DEVELOPMENT.md. Скриншот снят скрытым Qt-окном с временными настройками, без игры и личных данных.
+
+Добавлен Windows build & release workflow: push main, PR main, manual; Windows Server 2022 / Python 3.12 x64; проверенные constraints build-зависимостей; unit, x86 MSVC, helper, GUI-controls/lifecycle и frozen-EXE проверки. PR не публикует; отдельный main-job с contents:write скачивает проверенный artifact, сверяет SHA-256, создаёт draft с ZIP/checksum и публикует Latest. Actions закреплены по SHA. Live-game проверки исключены. Артефакты Actions хранятся 14 дней, диагностика 7 дней; release assets остаются в Releases.
+
+Убрана фиксированная версия из сборщика: база читается из pyproject.toml, CI добавляет -build.<run_number>.<run_attempt>, повторный запуск не перезаписывает прежний релиз. Добавлены проверки build ID/версии; локально проходят 70 unit-тестов и actionlint 1.7.12. build.cmd использует Windows .venv / PATH / RFBUFFER_PYTHON вместо зависимости от соседнего RFOverlay. uv.lock обновлён с публичного PyPI. Фактическое прохождение и артефакты первого workflow следует проверять в Actions/Releases по ссылкам из README; локальные тесты сами по себе не доказывают публикацию.

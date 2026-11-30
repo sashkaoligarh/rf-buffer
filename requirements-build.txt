@@ -1,0 +1,7 @@
+# Constraints matching the validated Windows release toolchain.
+# Install: python -m pip install -c requirements-build.txt ".[desktop,build]"
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.8
+pyside6-essentials==6.9.3
+shiboken6==6.9.3
+pillow==12.3.0
