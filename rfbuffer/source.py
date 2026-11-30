@@ -305,6 +305,10 @@ class SpeechCursor:
         return result
 
 
+class SnapshotChanged(ValueError):
+    """A verified client changed during sampling; retry without losing requests."""
+
+
 class Source:
     def __init__(self, character, hotbar_row=1, hotbar_slot=5):
         validate_hotbar_binding(hotbar_row, hotbar_slot)
@@ -361,17 +365,21 @@ class Source:
                     result = read_snapshot(self.reader, self.hotbar_row, self.hotbar_slot)
                     break
                 except ValueError as error:
-                    if attempt == 2 or str(error) not in (
+                    if str(error) not in (
                         "World changed during read", "Character or map changed during read",
                         "Hotbar binding changed during read",
                     ):
                         raise
+                    if attempt == 2:
+                        raise SnapshotChanged(str(error)) from error
                     # Retry inconsistent reads only, never gameplay calls.
             if result.identity[2].casefold() != self.character.casefold():
                 raise ValueError("Character changed")
             if getattr(result, "observations", ()):
                 result = self.target_effects.enrich(result)
             return result
+        except SnapshotChanged:
+            raise
         except (OSError, ValueError, RuntimeError):
             self.close()
             raise

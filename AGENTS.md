@@ -12,6 +12,8 @@ Since 1.1.1 a normal completed invoked_unconfirmed call retains its request unti
 
 For partial foreign effects, completion requires absence→presence or a changed application stamp compared with preflight, bound to the same actor pointer/ID/source. An unchanged pre-existing positive is not completion. Stamps come from applied + 0x0C; two AddSFItem code fingerprints validate their layout. Compare stamps only for equality/change, never derive an expiry timer from them.
 
+Since 1.1.3, prioritize pending recipients with fewer service turns so first attempts precede retries; preserve FIFO within each round. SnapshotChanged is only a known torn snapshot (world/map/panel changes during read): keep attachment/queue, pause actions, retry at poll_interval. A successful new identity resets old requests; real read/access/identity failures still detach and reset. Do not turn arbitrary exceptions into transient ones or extend request TTL on retry/spam.
+
 ## Current implementation
 
 Production desktop: `rfbuffer/desktop.py`, `tools/desktop_entry.py`, `RFBuffer.spec`, `tools/build_windows.py`. Frozen EXE defaults to settings UI; `--worker` routes to the existing CLI without loading Qt. Desktop settings/runtime live in `%LOCALAPPDATA%/RFBuffer`, with separate hashed directories per character. Repository diagnostics stay under ignored `out/`. Fresh packages contain no selected character or personal runtime. Closing the window stops its own worker gracefully; minimize keeps it running. Identify worker status by run_id, fresh updated_at, actual process and selected name, never an old status file alone.

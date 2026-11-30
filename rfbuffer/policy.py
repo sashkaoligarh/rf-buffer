@@ -123,6 +123,7 @@ class Queue:
         self.last_confirmed = {}
         self.last_submitted = {}
         self.attempts = {}
+        self.turns = {}
         self.effect_baselines = {}
         self.consumed = OrderedDict()
         self.last_attempt = -math.inf
@@ -133,6 +134,7 @@ class Queue:
         self.last_confirmed.clear()
         self.last_submitted.clear()
         self.attempts.clear()
+        self.turns.clear()
         self.effect_baselines.clear()
         self.consumed.clear()
         self.last_attempt = -math.inf
@@ -167,6 +169,7 @@ class Queue:
     def consume(self, name):
         key = name.casefold()
         self.attempts.pop(key, None)
+        self.turns.pop(key, None)
         self.effect_baselines.pop(key, None)
         request = self.pending.pop(key, None)
         if request is not None:
@@ -206,7 +209,10 @@ class Queue:
 
     def candidates(self, now, players, origin, radius):
         result = []
-        for key, request in list(self.pending.items()):
+        # Give every eligible recipient a first turn before retries. Stable
+        # ordering within a round preserves arrivals and prevents chat spam
+        # from moving an existing request ahead of other recipients.
+        for key, request in sorted(self.pending.items(), key=lambda item: self.turns.get(item[0], 0)):
             if now - request.received_at >= self.settings.request_ttl:
                 self.consume(key)
                 result.append((request, "expired", None, None))
@@ -255,13 +261,16 @@ class Queue:
         self.last_attempt = now
         self.last_submitted[key] = now
         self.attempts[key] = self.attempts.get(key, 0) + 1
+        self.turns[key] = self.turns.get(key, 0) + 1
         if baseline is not None:
             self.effect_baselines.setdefault(key, baseline)
         self.pending.move_to_end(key)
 
     def deferred(self, name, now):
         self.last_attempt = now
-        self.pending.move_to_end(name.casefold())
+        key = name.casefold()
+        self.turns[key] = self.turns.get(key, 0) + 1
+        self.pending.move_to_end(key)
 
     def confirmed(self, name, now):
         key = name.casefold()

@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from rfbuffer.source import SIGNATURES, Source
+from rfbuffer.source import SIGNATURES, SnapshotChanged, Source
 from rfbuffer.windows import Window
 
 
@@ -13,6 +13,19 @@ def reader(pid):
 
 
 class AttachmentTests(unittest.TestCase):
+    def test_exhausted_consistency_reads_preserve_attachment_for_next_poll(self):
+        source = Source("JASTIP")
+        client = reader(1)
+        source.reader, source.window = client, Window(10,1)
+        sample = SimpleNamespace(identity=(1,100,"JASTIP"))
+        with (patch("rfbuffer.source.window_process_id",return_value=1),
+              patch("rfbuffer.source.read_snapshot",side_effect=[ValueError("World changed during read")]*3+[sample])):
+            with self.assertRaises(SnapshotChanged):
+                source.read()
+            self.assertIs(source.reader,client)
+            client.close.assert_not_called()
+            self.assertIs(source.read(),sample)
+
     def test_selected_binding_is_passed_to_each_fresh_snapshot(self):
         source = Source("JASTIP", 5, 10)
         source.reader, source.window = reader(1), Window(10, 1)

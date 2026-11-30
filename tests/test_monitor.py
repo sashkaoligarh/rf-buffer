@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from rfbuffer.__main__ import monitor, write_status
 from rfbuffer.policy import Message, Player, Settings
-from rfbuffer.source import Observation, Snapshot
+from rfbuffer.source import Observation, Snapshot, SnapshotChanged
 
 
 class MonitorTests(unittest.TestCase):
@@ -27,6 +27,9 @@ class MonitorTests(unittest.TestCase):
                 sample = next(samples)
             except StopIteration:
                 raise KeyboardInterrupt
+            if isinstance(sample, Exception):
+                clock[0] += .2
+                raise sample
             clock[0] = sample.when
             return sample
 
@@ -101,6 +104,49 @@ class MonitorTests(unittest.TestCase):
             self.sample(7, 2, 2, True, True),
         ], durations=[3])
         self.assertEqual(calls, [(2, "First"), (6, "Second")])
+
+    def test_transient_snapshot_failure_keeps_waiting_requests_and_rate_limit(self):
+        calls, reports = self.run_sequence([
+            self.sample(1), self.sample(2,2,2),
+            SnapshotChanged("World changed during read"),
+            self.sample(2.4,2,2,True), self.sample(3,2,2,True),
+            self.sample(4,2,2,True,True), self.sample(5,2,2),
+        ])
+        self.assertEqual(calls, [(2,"First"),(3,"Second")])
+        self.assertTrue(any(r["mode"]=="waiting" and not r["casting_enabled"] for r in reports))
+        self.assertFalse(reports[-1]["pending"])
+
+    def test_real_read_failure_still_discards_old_queue_and_chat(self):
+        calls, _ = self.run_sequence([
+            self.sample(1),self.sample(2,2,2),OSError("process exited"),
+            self.sample(6,2,2),self.sample(7,2,2),
+        ])
+        self.assertEqual(calls,[(2,"First")])
+
+    def test_map_change_after_transient_read_still_discards_old_queue(self):
+        samples=[self.sample(1),self.sample(2,2,2),SnapshotChanged("Character or map changed during read")]
+        samples += [replace(self.sample(t,2,2),identity=(1,0x40000,"JASTIP","OtherMap")) for t in (3,4)]
+        calls,_=self.run_sequence(samples)
+        self.assertEqual(calls,[(2,"First")])
+
+    def test_new_recipient_during_wait_gets_first_turn_before_retry(self):
+        calls,_=self.run_sequence([
+            self.sample(1),self.sample(2,first_tick=2),self.sample(2.4,2,2),
+            self.sample(3,2,2),self.sample(4,2,2),
+        ])
+        self.assertEqual(calls,[(2,"First"),(3,"Second"),(4,"First")])
+
+    def test_burst_of_twelve_gets_first_attempt_each_before_any_retry(self):
+        samples=[]
+        for when in range(1,15):
+            observations=tuple(Observation(
+                Player(0x20000+i*0x1000,i,f"Player{i}","Espadaa",(1,2,3),False,
+                       buff_source="target_client"),
+                Message((1 if when==1 else 2,),f"Player{i}","вв","local")) for i in range(12))
+            samples.append(replace(self.sample(when),observations=observations))
+        calls,_=self.run_sequence(samples)
+        self.assertEqual([name for _,name in calls[:12]],[f"Player{i}" for i in range(12)])
+        self.assertTrue(all(b[0]-a[0]>=1 for a,b in zip(calls,calls[1:])))
 
     def test_simultaneous_requests_are_fair_and_stop_after_three_attempts(self):
         calls, reports = self.run_sequence([self.sample(1)] + [

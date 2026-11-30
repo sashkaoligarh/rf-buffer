@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .policy import Queue, Settings
 from .action import Executor
-from .source import Source, SpeechCursor
+from .source import SnapshotChanged, Source, SpeechCursor
 from .windows import MonitorLock, StopEvent
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -169,6 +169,7 @@ def monitor(args, settings, control=None):
     last_status = 0
     seen_status = {}
     report = {"casting_enabled": False}
+    snapshot_retry = False
     logger.info("%s: %s, %s. %s", "БАФФЕР" if executor else "МОНИТОР",
                 settings.character, "/".join(settings.guilds),
                 "Фоновые попытки включены; автоматического подтверждения баффа нет."
@@ -180,8 +181,19 @@ def monitor(args, settings, control=None):
                 break
             try:
                 sample = source.read()
+            except SnapshotChanged as error:
+                if not snapshot_retry:
+                    logger.info("Список игроков или панель меняется; очередь сохранена, повтор чтения: %s", error)
+                snapshot_retry = True
+                publish_status({**report, "mode": "waiting", "casting_enabled": False,
+                                "error": "Данные меняются во время чтения; очередь сохранена."})
+                if args.once:
+                    return 1
+                time.sleep(settings.poll_interval)
+                continue
             except (OSError, ValueError, RuntimeError) as error:
                 logger.warning("%s", error)
+                snapshot_retry = False
                 cursor, queue = SpeechCursor(), Queue(settings)
                 seen_status.clear()
                 report = {
@@ -200,6 +212,9 @@ def monitor(args, settings, control=None):
                 )
                 time.sleep(min(3, remaining))
                 continue
+            if snapshot_retry:
+                logger.info("Чтение восстановлено; обработка очереди продолжается.")
+                snapshot_retry = False
             if sample.identity != queue.identity:
                 queue.reset(sample.identity)
                 seen_status.clear()
