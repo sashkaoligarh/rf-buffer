@@ -12,7 +12,7 @@ UI = MANAGER + 0x14
 UI_ID = UI + 0x330 + 4 * 0x444 + 0x5C
 
 
-def fixture(name="Ускорение", selected_row=1, radius=165):
+def fixture(name="Ускорение", selected_row=1, radius=165, row=1, slot=5):
     memory = Memory()
 
     def word(address, value):
@@ -25,9 +25,9 @@ def fixture(name="Ускорение", selected_row=1, radius=165):
     memory.put(UI + 0xE448, bytes([selected_row - 1]))
     memory.put(MANAGER + 0x10, b"\x05")
     word(MANAGER + 0xC, ROWS)
-    memory.put(ROWS, struct.pack("<IIB3xI", 0xA477D8, ITEMS, 10, 1))
-    word(ITEMS + 16, ITEM)
-    word(UI_ID, 0x8005)
+    memory.put(ROWS + (row - 1) * 16, struct.pack("<IIB3xI", 0xA477D8, ITEMS, 10, 1))
+    word(ITEMS + (slot - 1) * 4, ITEM)
+    word(UI + 0x330 + (row - 1) * 0x2CC8 + (slot - 1) * 0x444 + 0x5C, 0x8005)
     header = bytearray(0x30)
     struct.pack_into("<I4xII", header, 0, 0xA45CBC, 33, 0xF0000005)
     header[16:16 + len(name.encode("cp1251"))] = name.encode("cp1251")
@@ -43,6 +43,39 @@ def fixture(name="Ускорение", selected_row=1, radius=165):
 
 
 class HotbarTests(unittest.TestCase):
+    def test_all_fifty_bindings_address_both_views_consistently(self):
+        for row in range(1, 6):
+            for slot in range(1, 11):
+                with self.subTest(row=row, slot=slot):
+                    memory = fixture(row=row, slot=slot, selected_row=row)
+                    found = read_hotbar_slot(memory, row, slot)
+                    self.assertEqual((found.row, found.slot, found.selected_row), (row, slot, row))
+                    self.assertTrue(found.is_speed)
+                    self.assertEqual(found.range_hint, 165)
+
+    def test_invalid_binding_is_rejected_before_reading_memory(self):
+        from unittest.mock import Mock
+        reader = Mock()
+        for row, slot in ((0, 5), (6, 1), (1, 0), (1, 11), (True, 5), (1, 2.5)):
+            with self.subTest(row=row, slot=slot), self.assertRaises(ValueError):
+                read_hotbar_slot(reader, row, slot)
+        reader.read.assert_not_called()
+
+    def test_nondefault_binding_rejects_rebind_during_read(self):
+        memory = fixture(row=5, slot=10, selected_row=5)
+        original = memory.read
+        reads = 0
+        def read(address, size):
+            nonlocal reads
+            if address == ITEMS + 9 * 4:
+                reads += 1
+                if reads == 2:
+                    return bytes(4)
+            return original(address, size)
+        memory.read = read
+        with self.assertRaisesRegex(ValueError, "changed"):
+            read_hotbar_slot(memory, 5, 10)
+
     def test_configured_slot_independent_of_last_used_ability(self):
         result = read_hotbar_slot(fixture())
         self.assertEqual((result.name, result.range_hint, result.state), ("Ускорение", 165, "speed"))

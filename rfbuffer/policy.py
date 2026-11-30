@@ -5,12 +5,18 @@ from collections import OrderedDict
 from dataclasses import dataclass
 
 
+def validate_hotbar_binding(row, slot):
+    if type(row) is not int or not 1 <= row <= 5:
+        raise ValueError("Строка панели должна быть от 1 до 5")
+    if type(slot) is not int or not 1 <= slot <= 10:
+        raise ValueError("Ячейка панели должна быть от 1 до 10")
+
+
 @dataclass(frozen=True)
 class Settings:
     character: str = "JASTIP"
     guilds: tuple[str, ...] = ("Espada", "Espadaa")
     keywords: tuple[str, ...] = ("вв", "ускорение", "velo", "velocity", "speed", "dd", "мудщ")
-    hotkey: str = "F5"
     hotbar_row: int = 1
     hotbar_slot: int = 5
     request_ttl: float = 20.0
@@ -20,7 +26,7 @@ class Settings:
     max_queue: int = 64
 
     def __post_init__(self):
-        for name in ("character", "hotkey"):
+        for name in ("character",):
             if (
                 not isinstance(getattr(self, name), str)
                 or not getattr(self, name).strip()
@@ -57,8 +63,15 @@ class Settings:
                 raise ValueError(f"Invalid {name}")
         if type(self.max_queue) is not int or not 1 <= self.max_queue <= 256:
             raise ValueError("Invalid max_queue")
-        if (self.hotkey, self.hotbar_row, self.hotbar_slot) != ("F5", 1, 5):
-            raise ValueError("Only the requested F5 / row 1 / slot 5 is configured")
+        validate_hotbar_binding(self.hotbar_row, self.hotbar_slot)
+
+    @classmethod
+    def from_mapping(cls, data):
+        values = dict(data)
+        # v1.0 stored a key label although no key was ever sent. Row/slot are
+        # the authoritative binding; retain compatibility with those settings.
+        values.pop("hotkey", None)
+        return cls(**values)
 
     def requested(self, body):
         folded = body.casefold()

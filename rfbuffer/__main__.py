@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def load_settings(path):
     with path.open(encoding="utf-8") as stream:
-        return Settings(**json.load(stream))
+        return Settings.from_mapping(json.load(stream))
 
 
 def describe(sample, settings):
@@ -38,7 +38,7 @@ def describe(sample, settings):
         "skipped_players": sample.skipped_players,
         "skill_name": sample.skill_name,
         "range_hint": sample.range_hint,
-        "range_verified_for_f5": False,
+        "range_verified_for_slot": False,
         "range_hint_source": "configured_slot_definition" if sample.hotbar else None,
         "configured_slot": {
             "row": settings.hotbar_row,
@@ -131,7 +131,8 @@ def monitor(args, settings, control=None):
     for handler in handlers:
         handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%H:%M:%S"))
         logger.addHandler(handler)
-    source, cursor, queue = Source(settings.character), SpeechCursor(), Queue(settings)
+    source = Source(settings.character, settings.hotbar_row, settings.hotbar_slot)
+    cursor, queue = SpeechCursor(), Queue(settings)
     executor = Executor(source, settings.repeat_interval, settings.cast_interval) if getattr(args, "cast", False) else None
     status_error = None
 

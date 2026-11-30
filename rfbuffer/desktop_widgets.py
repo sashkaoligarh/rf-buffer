@@ -2,7 +2,7 @@
 from PySide6.QtCore import QEvent, QLocale, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
-    QApplication, QAbstractSpinBox, QComboBox, QDoubleSpinBox, QFrame,
+    QApplication, QAbstractSpinBox, QButtonGroup, QComboBox, QDoubleSpinBox, QFrame,
     QHBoxLayout, QLabel, QListView, QMainWindow, QPushButton, QStyledItemDelegate,
     QTableWidget, QVBoxLayout, QWidget,
 )
@@ -62,6 +62,11 @@ QPushButton#start { background: #71dfbb; color: #102b25; border-color: #71dfbb; 
 QPushButton#start:hover { background: #94edce; border-color: #94edce; }
 QPushButton#start:pressed { background: #50c4a1; border-color: #50c4a1; }
 QPushButton#start:disabled { background: #24453f; color: #6c9a8e; border-color: #30564b; }
+QPushButton#slotButton { padding: 0; background: #101923; font-weight: 500; }
+QPushButton#slotButton:hover { background: #2d4253; }
+QPushButton#slotButton:checked { background: #25483f; color: #91efcf; border-color: #71dfbb; }
+QPushButton#slotButton:disabled { background: #15212c; color: #8fa2b4; border-color: #2a3b4a; }
+QPushButton#slotButton:checked:disabled { background: #24453f; color: #83bda9; border-color: #49796c; }
 QPushButton#stop { background: #302b2b; color: #efbaac; border-color: #62453f; }
 QPushButton#stop:hover { background: #4a322f; border-color: #9e6458; }
 QPushButton#stop:disabled { background: #192530; color: #667e91; border-color: #2a3b4a; }
@@ -231,6 +236,49 @@ class CharacterSelect(QComboBox):
                      Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         x, y = self.width() - 20, self.height() / 2
         p.drawPolyline([QPointF(x - 4, y - 2), QPointF(x, y + 2), QPointF(x + 4, y - 2)])
+
+
+class HotbarPicker(QWidget):
+    """Select a logical row/slot, never a keyboard event or screen coordinate."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(42)
+        self.row = CharacterSelect()
+        self.row.setEditable(False)
+        self.row.setMinimumContentsLength(5)
+        self.row.setFixedWidth(142)
+        self.row.setAccessibleName("Строка панели с Ускорением")
+        for row in range(1, 6):
+            self.row.addItem(f"Строка {row}", row)
+        self.slots = QButtonGroup(self)
+        self.slots.setExclusive(True)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
+        layout.addWidget(self.row)
+        layout.addSpacing(6)
+        for slot in range(1, 11):
+            button = QPushButton(str(slot))
+            button.setObjectName("slotButton")
+            button.setCheckable(True)
+            button.setMinimumWidth(32)
+            button.setFixedHeight(42)
+            button.setCursor(Qt.PointingHandCursor)
+            button.setAccessibleName(f"Ячейка {slot}")
+            button.setToolTip(f"Ускорение в ячейке {slot} (счёт слева направо)")
+            self.slots.addButton(button, slot)
+            layout.addWidget(button, 1)
+        self.set_binding(1, 5)
+
+    def set_binding(self, row, slot):
+        from .policy import validate_hotbar_binding
+        validate_hotbar_binding(row, slot)
+        self.row.setCurrentIndex(self.row.findData(row))
+        self.slots.button(slot).setChecked(True)
+
+    def binding(self):
+        return self.row.currentData(), self.slots.checkedId()
 
 
 class TitleBar(QWidget):

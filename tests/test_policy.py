@@ -168,7 +168,12 @@ class PolicyTests(unittest.TestCase):
             {"guilds": "Espada"},
             {"poll_interval": math.nan},
             {"request_ttl": -1},
-            {"hotkey": "F4"},
+            {"hotbar_row": 0},
+            {"hotbar_row": 6},
+            {"hotbar_row": True},
+            {"hotbar_slot": 0},
+            {"hotbar_slot": 11},
+            {"hotbar_slot": 2.5},
             {"max_queue": True},
         ]:
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):

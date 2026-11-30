@@ -1,5 +1,6 @@
 """Exercise actual Qt controls on a hidden Windows window; never starts a worker."""
 import ctypes
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -25,6 +26,17 @@ def main():
         api.GetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int]
         api.GetWindowLongW.restype = ctypes.c_long
         assert not (api.GetWindowLongW(int(window.winId()), -16) & 0x00C00000), "Native caption still present"
+        assert window.hotbar.binding() == (1, 5)
+        window.hotbar.row.setCurrentIndex(4)
+        QTest.mouseClick(window.hotbar.slots.button(10), Qt.LeftButton)
+        assert window.hotbar.binding() == (5, 10)
+        assert not window.hotbar.slots.button(5).isChecked()
+        QTest.mouseClick(window.hotbar.slots.button(10), Qt.LeftButton)
+        assert window.hotbar.binding() == (5, 10), "Clicking selected slot must not clear it"
+        window.character.setEditText("SettingsTest")
+        assert window.save()
+        saved = json.loads((Path(temporary) / "settings.json").read_text(encoding="utf-8"))
+        assert (saved["hotbar_row"], saved["hotbar_slot"]) == (5, 10)
         interval = window.interval
         assert not interval.minus.isEnabled()
         QTest.mouseClick(interval.plus, Qt.LeftButton)
@@ -96,7 +108,7 @@ def main():
         QTest.mouseClick(window.titlebar.close_button, Qt.LeftButton)
         app.processEvents()
         assert not window.isVisible()
-        print("PASS: native frameless HWND; +/- click/hold/ranges/manual decimal input; wheel ignored; styled popup selection; custom minimize/maximize/restore/close")
+        print("PASS: native frameless HWND; hotbar choice/save; +/- click/hold/ranges/manual decimal input; wheel ignored; styled popup selection; custom minimize/maximize/restore/close")
 
 
 if __name__ == "__main__":

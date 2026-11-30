@@ -26,7 +26,7 @@ def save_settings(path, settings):
 
 
 def load_settings(path):
-    return Settings(**json.loads(path.read_text(encoding="utf-8")))
+    return Settings.from_mapping(json.loads(path.read_text(encoding="utf-8")))
 
 
 REASONS = {
@@ -45,7 +45,7 @@ REASONS = {
     "invoked_unconfirmed": "Вызов выполнен, результат сервером не подтверждён",
     "preflight_rejected": "Условия действия не выполнены",
     "transport_uncertain": "Результат вызова неизвестен; нужен перезапуск",
-    "wrong_skill": "Проверьте Ускорение: строка 1, ячейка 5",
+    "wrong_skill": "В выбранной ячейке должно быть Ускорение; выберите её строку в игре",
     "busy": "Персонаж занят",
     "eligible": "Готов к попытке",
     "attempt_rate_limited": "Ожидает откат",
@@ -72,8 +72,9 @@ def health(report, alive, character, now=None):
     if mode == "stopped":
         return "Завершается", "Ожидаем завершение процесса."
     slot = report.get("configured_slot") or {}
-    if slot.get("selected_row") != 1 or not slot.get("is_speed"):
-        return "Проверьте панель", "Выберите строку 1 и поместите Ускорение в ячейку 5 (F5)."
+    row, button = slot.get("row", 1), slot.get("slot", 5)
+    if slot.get("selected_row") != row or not slot.get("is_speed"):
+        return "Проверьте панель", f"Ускорение: строка {row}, ячейка {button}. В игре должна быть выбрана строка {row}."
     if mode == "buffer" and report.get("casting_enabled"):
         return "Работает в фоне", "Обрабатывает новые просьбы. Ускорение уже на цели — пропуск."
     return "Только наблюдение", "Игровые действия выключены."

@@ -25,12 +25,21 @@ def main():
         expired = dispatch(window, Action(), execute=True, expired=True)
         assert expired["result"] == "expired" and expired["invoked"] is False, expired
         assert expired["callback_matches"] and expired["foreground_unchanged"], expired
-        invalid = dispatch(window, Action(), execute=True)
+        layout_request = Action()
+        layout_request.hotbarRow, layout_request.hotbarSlot = 1, 5
+        invalid = dispatch(window, layout_request, execute=True)
         assert invalid["result"] in ("read_fault", "layout_mismatch") and invalid["invoked"] is False, invalid
         assert invalid["callback_matches"] and invalid["foreground_unchanged"], invalid
         assert expired["phase"] == invalid["phase"] == 2
         assert expired["transport_returncode"] == invalid["transport_returncode"] == 0
-        print("PASS (helper only): expired and invalid-layout execution requests refused; scoped callbacks; foreground preserved")
+        for row, slot in ((0, 5), (6, 5), (1, 0), (1, 11), (0xffffffff, 0xffffffff)):
+            request = Action()
+            request.hotbarRow, request.hotbarSlot = row, slot
+            result = dispatch(window, request, execute=True)
+            assert result["result"] == "wrong_skill" and result["invoked"] is False, result
+            assert result["callback_matches"] and result["foreground_unchanged"], result
+            assert result["phase"] == 2 and result["transport_returncode"] == 0, result
+        print("PASS (helper only): expired, invalid binding and invalid-layout requests refused; scoped callbacks; foreground preserved")
     finally:
         if helper.poll() is None:
             if hwnd:

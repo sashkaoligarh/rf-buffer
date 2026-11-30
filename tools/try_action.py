@@ -14,11 +14,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", required=True)
     parser.add_argument("--character", default="JASTIP")
+    parser.add_argument("--row", type=int, default=1)
+    parser.add_argument("--slot", type=int, default=5)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--inspect", action="store_true", help="Load the separate action DLL but do not invoke the game method")
     modes.add_argument("--cast-once", action="store_true", help="Load action DLL and invoke one request; does NOT confirm a buff")
     args = parser.parse_args()
-    source = Source(args.character)
+    source = Source(args.character, args.row, args.slot)
     try:
         request, report = prepare(source, args.target)
         report["mode"] = "plan_only"

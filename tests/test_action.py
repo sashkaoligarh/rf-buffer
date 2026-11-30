@@ -15,7 +15,8 @@ def source(*, character="JASTIP", guild="Espada", distance=50, row=1, speed=True
     observations = (Observation(player, None),) * (2 if duplicate else 1)
     snapshot = Snapshot((1, 0x30000, character, "Map"), 1, (0, 0, 0), observations,
         165, "Ускорение", hotbar=HotbarSlot(row, "Ускорение", speed, 165, "speed"))
-    return SimpleNamespace(character="JASTIP", read=Mock(return_value=snapshot), reader=Mock())
+    return SimpleNamespace(character="JASTIP", hotbar_row=1, hotbar_slot=5,
+                           read=Mock(return_value=snapshot), reader=Mock())
 
 
 class ActionTests(unittest.TestCase):
@@ -46,12 +47,13 @@ class ActionTests(unittest.TestCase):
         dispatch.assert_not_called()
 
     def test_ipc_layout_and_preparation_do_not_enable_execution(self):
-        self.assertEqual(ctypes.sizeof(Action), 132)
+        self.assertEqual(ctypes.sizeof(Action), 140)
         with patch("rfbuffer.action.u32", return_value=88):
             request, report = prepare(source(), "OLIGARH")
         self.assertEqual((request.avatarId, request.targetId), (88, 77))
         self.assertEqual(request.targetName, b"oligarh")
         self.assertEqual(request.casterName, b"JASTIP")
+        self.assertEqual((request.hotbarRow, request.hotbarSlot), (1, 5))
         self.assertEqual(request.execute, 0)
         self.assertFalse(report["cast_confirmed"])
 
@@ -62,6 +64,21 @@ class ActionTests(unittest.TestCase):
             request, report = prepare(game, "oligarh")
         self.assertEqual(request.casterName, "ДругойБаффер".encode("cp1251"))
         self.assertEqual(report["character"], "ДругойБаффер")
+
+    def test_nondefault_binding_is_bound_and_stale_slot_is_rejected(self):
+        game = source(row=4)
+        game.hotbar_row, game.hotbar_slot = 4, 9
+        snapshot = game.read.return_value
+        binding = replace(snapshot.hotbar, row=4, slot=9)
+        game.read.return_value = replace(snapshot, hotbar=binding)
+        with patch("rfbuffer.action.u32", return_value=88):
+            request, report = prepare(game, "oligarh")
+        self.assertEqual((request.hotbarRow, request.hotbarSlot), (4, 9))
+        self.assertEqual((report["row"], report["slot"]), (4, 9))
+        for changes in ({"slot": 5}, {"row": 1}, {"selected_row": 1}):
+            game.read.return_value = replace(snapshot, hotbar=replace(binding, **changes))
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                prepare(game, "oligarh")
 
     def test_preflight_refuses_wrong_identity_guild_slot_and_target(self):
         for overrides in ({"character": "oligarh"}, {"guild": "Espadax"},

@@ -46,7 +46,7 @@ python tools/check_desktop.py
 
 `check_probe.py` и `check_action.py` используют только одноразовый helper. `check_controls.py` проверяет скрытое Qt-окно. `check_desktop.py` проверяет запуск, ожидание отсутствующего тестового имени, остановку, повторный запуск и закрытие. GitHub Actions выполняет именно эти проверки; установленная игра не нужна.
 
-`check_monitor.py` — отдельная диагностика **живого клиента**. Она не входит в CI, читает JASTIP и останавливает прежний монитор этого персонажа. `tools/try_action.py --character ИМЯ --target ЦЕЛЬ` готовит план чтением; `--inspect` загружает action DLL без игрового вызова; `--cast-once` выполняет одну попытку. Не заменяйте helper-тесты игровыми проверками.
+`check_monitor.py` — отдельная диагностика **живого клиента**. Она не входит в CI, читает JASTIP и останавливает прежний монитор этого персонажа. `tools/try_action.py --character ИМЯ --target ЦЕЛЬ` готовит план чтением; `--inspect` загружает action DLL без игрового вызова; `--row 3 --slot 8` указывают место Ускорения; `--cast-once` выполняет одну попытку. Не заменяйте helper-тесты игровыми проверками.
 
 ## Локальная Windows-сборка
 
@@ -96,7 +96,7 @@ local-release/
 | `rfbuffer/source.py`, `client.py` | Проверка клиента и согласованные снимки |
 | `rfbuffer/policy.py` | Фильтры, очередь, интервалы и TTL |
 | `rfbuffer/effects.py`, `target_effects.py` | Чтение активного Ускорения |
-| `rfbuffer/action.py`, `native/action*` | Проверки перед действием и IPC v3 |
+| `rfbuffer/action.py`, `native/action*` | Проверки перед действием и IPC v4 |
 | `tools/build_windows.py`, `RFBuffer.spec` | Упаковка Windows-релиза |
 | `knowledge/client.md` | Подтверждённое устройство изученного клиента |
 

@@ -3,8 +3,8 @@
 #include <cstdio>
 
 // Separate protocol and DLL from the approved ping-only diagnostic.
-constexpr DWORD kActionMagic = 0x52464133;
-constexpr wchar_t kActionMessage[] = L"RFBuffer.SingleAction.v3";
+constexpr DWORD kActionMagic = 0x52464134;
+constexpr wchar_t kActionMessage[] = L"RFBuffer.SingleAction.v4";
 enum ActionResult : DWORD {
     Pending = 0, Validated = 1, InvokedUnconfirmed = 2,
     WrongCharacter = 10, WrongTarget = 11, WrongGuild = 12,
@@ -16,12 +16,13 @@ struct Action {
     DWORD magic, pid, tid, cookie, deadline, execute;
     DWORD avatar, avatarId, target, targetId;
     DWORD buffPid, buffAvatar; // Optional verified recipient client; read-only.
+    DWORD hotbarRow, hotbarSlot; // 1-based; validated before any indexed access.
     char targetName[32];
     char casterName[32]; // Actual name from the freshly verified selected client.
     volatile LONG phase; // 0 pending, 1 running, 2 finished, -1 cancelled
     DWORD result, callbackPid, callbackTid, invoked;
 };
-static_assert(sizeof(Action) == 132, "IPC ABI must be identical in x86 and x64");
+static_assert(sizeof(Action) == 140, "IPC ABI must be identical in x86 and x64");
 inline void actionMappingName(wchar_t (&name)[96], DWORD pid, DWORD cookie) {
     swprintf_s(name, L"Local\\RFBufferAction-%lu-%08lx", pid, cookie);
 }

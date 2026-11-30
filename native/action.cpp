@@ -86,6 +86,9 @@ static DWORD checkTargetBuff(const Action* request, DWORD skillCode) {
 }
 static DWORD validate(const Action* request, DWORD* managerOut, DWORD* skillOut) {
     if (static_cast<LONG>(GetTickCount() - request->deadline) >= 0) return Expired;
+    if (request->hotbarRow < 1 || request->hotbarRow > 5
+        || request->hotbarSlot < 1 || request->hotbarSlot > 10) return WrongSkill;
+    const DWORD rowIndex = request->hotbarRow - 1, slotIndex = request->hotbarSlot - 1;
     if (!actionFingerprintsMatch() || !effectFingerprintsMatch()) return LayoutMismatch;
     const DWORD avatar = word(0x233b5f8);
     if (!avatar || avatar != request->avatar || word(avatar) != 0xa41e4c
@@ -108,11 +111,11 @@ static DWORD validate(const Action* request, DWORD* managerOut, DWORD* skillOut)
     if (!guildAllowed(target)) return WrongGuild;
     const DWORD ui = word(0x233b680), manager = word(0x23db0ac);
     if (ui != manager + 0x14 || word(ui) != 0xa5a674 || word(manager) != 0xa4795c) return LayoutMismatch;
-    if (*reinterpret_cast<const BYTE*>(ui + 0xe448) != 0) return WrongSkill;
+    if (*reinterpret_cast<const BYTE*>(ui + 0xe448) != rowIndex) return WrongSkill;
     if (*reinterpret_cast<const BYTE*>(manager + 16) != 5) return LayoutMismatch;
-    const DWORD row = word(manager + 12);
+    const DWORD row = word(manager + 12) + rowIndex * 16;
     if (word(row) != 0xa477d8 || *reinterpret_cast<const BYTE*>(row + 8) != 10 || word(row + 12) != 1) return LayoutMismatch;
-    const DWORD item = word(word(row + 4) + 16);
+    const DWORD item = word(word(row + 4) + slotIndex * 4);
     if (!item || word(item) != 0xa45cbc) return WrongSkill;
     constexpr char speed[] = "\xd3\xf1\xea\xee\xf0\xe5\xed\xe8\xe5";
     if (!named(item + 16, speed)) return WrongSkill;
@@ -121,7 +124,8 @@ static DWORD validate(const Action* request, DWORD* managerOut, DWORD* skillOut)
         || *reinterpret_cast<const BYTE*>(skill + 0x18) != 1
         || word(item + 8) != word(skill + 4) || word(item + 12) != word(skill + 8)
         || (word(skill + 8) & 0xffff0000) != 0xf0000000
-        || word(ui + 0x330 + 4 * 0x444 + 0x5c) != ((word(skill + 8) & 0xffff) | 0x8000)) return WrongSkill;
+        || word(ui + 0x330 + rowIndex * 0x2cc8 + slotIndex * 0x444 + 0x5c)
+           != ((word(skill + 8) & 0xffff) | 0x8000)) return WrongSkill;
     const float radius = *reinterpret_cast<const float*>(definition + 0x208);
     if (!std::isfinite(radius) || radius <= 0 || radius > 1000) return WrongSkill;
     double distanceSquared = 0;

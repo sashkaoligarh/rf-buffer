@@ -40,6 +40,7 @@ class Action(ctypes.LittleEndianStructure):
         "magic", "pid", "tid", "cookie", "deadline", "execute",
         "avatar", "avatarId", "target", "targetId",
         "buffPid", "buffAvatar",
+        "hotbarRow", "hotbarSlot",
     )] + [("targetName", ctypes.c_char * 32), ("casterName", ctypes.c_char * 32), ("phase", ctypes.c_int32)] + [
         (name, ctypes.c_uint32) for name in (
             "result", "callbackPid", "callbackTid", "invoked",
@@ -61,12 +62,14 @@ def prepare(source, target_name):
     if target.speed_buff is None:
         raise ValueError("Target's active effects are not readable")
     slot = sample.hotbar
-    if not slot or not slot.is_speed or slot.selected_row != 1:
-        raise ValueError("Row 1 / slot 5 is not the active Speed binding")
+    if (not slot or not slot.is_speed or slot.selected_row != source.hotbar_row
+            or (slot.row, slot.slot) != (source.hotbar_row, source.hotbar_slot)):
+        raise ValueError(f"Ускорение не найдено в активной строке {source.hotbar_row}, ячейке {source.hotbar_slot}")
     distance = target.distance(sample.origin)
     if not slot.range_hint or not math.isfinite(distance) or distance > slot.range_hint:
         raise ValueError("Target is outside the definition range hint")
     request = Action()
+    request.hotbarRow, request.hotbarSlot = slot.row, slot.slot
     request.avatar = sample.identity[1]
     request.avatarId = u32(source.reader, request.avatar + 8)
     request.target, request.targetId = target.actor, target.actor_id
@@ -84,7 +87,7 @@ def prepare(source, target_name):
     request.casterName = caster
     return request, {
         "character": sample.identity[2], "target": target.name,
-        "guild": target.guild, "skill": slot.name, "row": 1, "slot": 5,
+        "guild": target.guild, "skill": slot.name, "row": slot.row, "slot": slot.slot,
         "speed_buff_present": target.speed_buff,
         "speed_buff_source": target.buff_source,
         "distance_world_units": round(distance, 2), "range_hint": slot.range_hint,
@@ -115,7 +118,7 @@ def dispatch(window, request, *, execute=False, expired=False):
     kernel.UnmapViewOfFile.argtypes, kernel.UnmapViewOfFile.restype = [ctypes.c_void_p], W.BOOL
     kernel.CloseHandle.argtypes, kernel.CloseHandle.restype = [W.HANDLE], W.BOOL
     # Never retry an ambiguous attempt or reuse a request nonce.
-    request.magic, request.pid, request.tid = 0x52464133, pid.value, tid
+    request.magic, request.pid, request.tid = 0x52464134, pid.value, tid
     request.cookie = secrets.randbelow(0xFFFFFFFE) + 1
     request.execute = int(execute)
     request.phase = request.result = request.invoked = 0

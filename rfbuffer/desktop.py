@@ -9,7 +9,7 @@ from PySide6.QtCore import QProcess, QThread, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QTableWidgetItem,
+    QLabel, QLayout, QLineEdit, QPushButton, QTableWidgetItem,
     QVBoxLayout, QWidget, QHeaderView,
 )
 
@@ -18,7 +18,7 @@ from .desktop_state import (
     health, load_settings, save_settings,
 )
 from .desktop_widgets import (
-    STYLE, ActivityTable, CharacterSelect, FramelessWindow, IconButton, NumberStepper, TitleBar,
+    STYLE, ActivityTable, CharacterSelect, FramelessWindow, HotbarPicker, IconButton, NumberStepper, TitleBar,
 )
 from .policy import Settings
 from .windows import MonitorLock, StopEvent, process_alive
@@ -122,6 +122,7 @@ class SettingsWindow(FramelessWindow):
         settings_layout.addLayout(settings_head)
         self.form_widget = QWidget()
         form = QVBoxLayout(self.form_widget)
+        form.setSizeConstraint(QLayout.SetMinimumSize)
         form.setContentsMargins(0, 0, 0, 0)
         form.setSpacing(10)
         self.character = CharacterSelect()
@@ -148,6 +149,12 @@ class SettingsWindow(FramelessWindow):
         row.addWidget(field)
         row.addWidget(self.keywords, 1)
         form.addLayout(row)
+        self.hotbar = HotbarPicker()
+        binding = QVBoxLayout()
+        binding.setSpacing(6)
+        binding.addWidget(label("Где стоит Ускорение · ячейки слева направо", "fieldLabel"))
+        binding.addWidget(self.hotbar)
+        form.addLayout(binding)
         self.interval = NumberStepper(1, 60, .1, 1, 1, "Пауза между попытками")
         self.ttl = NumberStepper(1, 120, 1, 0, 20, "Срок заявки")
         numbers = QHBoxLayout()
@@ -163,7 +170,7 @@ class SettingsWindow(FramelessWindow):
         tags = QHBoxLayout()
         tags.setSpacing(8)
         tags.addWidget(label("Espada / Espadaa", "tag"))
-        tags.addWidget(label("Ускорение · строка 1 · ячейка 5 / F5", "tag"))
+        tags.addWidget(label("Указанную строку нужно выбрать в игре"))
         tags.addStretch()
         settings_layout.addLayout(tags)
         self.discovery_note = label("")
@@ -224,6 +231,7 @@ class SettingsWindow(FramelessWindow):
             self.keywords.setText(", ".join(saved.keywords))
             self.interval.setValue(max(saved.cast_interval, saved.repeat_interval))
             self.ttl.setValue(saved.request_ttl)
+            self.hotbar.set_binding(saved.hotbar_row, saved.hotbar_slot)
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError) as error:
@@ -236,7 +244,9 @@ class SettingsWindow(FramelessWindow):
             QTimer.singleShot(0, self.discover)
 
     def settings(self):
+        row, slot = self.hotbar.binding()
         return Settings(character=self.character.currentText().strip(),
+                        hotbar_row=row, hotbar_slot=slot,
                         keywords=tuple(x.strip() for x in self.keywords.text().split(",") if x.strip()),
                         repeat_interval=self.interval.value(), cast_interval=self.interval.value(),
                         request_ttl=self.ttl.value())
@@ -444,13 +454,13 @@ def main(argv=None):
             assert window.save()
             assert load_settings(Path(temporary) / "settings.json").character == "TestBuffer"
             assert all((action_directory() / name).is_file() for name in ("RFBufferAction32.exe", "RFBufferAction32.dll"))
-            assert ctypes.sizeof(Action) == 132
+            assert ctypes.sizeof(Action) == 140
             window.show()
             app.processEvents()
             args.self_test.parent.mkdir(parents=True, exist_ok=True)
             assert window.grab().save(str(args.self_test.with_suffix(".png")))
             window.close()
-            args.self_test.write_text(json.dumps({"gui": "passed", "settings": "passed", "native_assets": "passed", "ipc_size": 132}), encoding="utf-8")
+            args.self_test.write_text(json.dumps({"gui": "passed", "settings": "passed", "native_assets": "passed", "ipc_size": 140}), encoding="utf-8")
         return 0
     try:
         with MonitorLock("settings", namespace="Desktop"):

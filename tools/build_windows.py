@@ -81,7 +81,7 @@ def main():
         result = stage / "smoke.json"
         subprocess.run([str(package / "RFBuffer.exe"), "--self-test", str(result)],
                        check=True, timeout=40, creationflags=subprocess.CREATE_NO_WINDOW)
-        if json.loads(result.read_text()) != {"gui": "passed", "settings": "passed", "native_assets": "passed", "ipc_size": 132}:
+        if json.loads(result.read_text()) != {"gui": "passed", "settings": "passed", "native_assets": "passed", "ipc_size": 140}:
             raise RuntimeError("Frozen application smoke test failed")
         (ROOT / "out/build").mkdir(parents=True, exist_ok=True)
         shutil.copy2(result, ROOT / "out/build/frozen-smoke.json")
@@ -91,7 +91,7 @@ def main():
             "Распакуйте весь ZIP и запустите RFBuffer.exe. Python не требуется.\n"
             "Папка _internal должна оставаться рядом с EXE.\n"
             "Выберите своего персонажа-баффера или введите его имя.\n"
-            "Поставьте Ускорение в строку 1, ячейку 5 (F5), выберите строку 1.\n"
+            "Выберите в настройках строку и ячейку Ускорения; ту же строку выберите в игре.\n"
             "Нажмите Запустить; затем можно свернуть окно и играть другим персонажем.\n"
             "Свои кнопки окна: свернуть, развернуть/восстановить, закрыть. Перетаскивайте окно за заголовок.\n"
             "Размер меняется за края; двойной щелчок по заголовку разворачивает окно.\n"
@@ -102,7 +102,7 @@ def main():
             "Слова: вв, ускорение, velo, velocity, speed, dd, мудщ; регистр не важен.\n"
             "При активном Ускорении просьба пропускается, при неизвестном состоянии ожидает проверки.\n"
             "Пауза по умолчанию 1 секунда. После перезапуска игры ищет выбранное имя заново.\n"
-            "Старые сообщения не повторяются. Если строка панели сместилась, верните строку 1.\n\n"
+            "Старые сообщения не повторяются. Если строка панели сместилась, верните выбранную в настройках строку.\n\n"
             "Поддерживаются только проверенные сборки клиента Cerberus. Любое имя баффера\n"
             "допускается, но умение и память клиента проверяются перед каждой попыткой.\n"
             "Без переключения фокуса, клавиатуры и мыши. Вызов метода не подтверждает бафф сервером.\n"
@@ -113,7 +113,7 @@ def main():
             "application": "RFBuffer", "version": package_version, "built_utc": datetime.now(UTC).isoformat(),
             "source_commit": os.environ.get("GITHUB_SHA"),
             "build_id": args.build_id,
-            "python": sys.version, "settings": "fresh", "ipc": 3,
+            "python": sys.version, "settings": "fresh", "ipc": 4,
             "dependencies": {name: version(name) for name in ("pyinstaller", "pyside6-essentials", "pillow")},
         }, indent=2), encoding="utf-8")
         hashes = []

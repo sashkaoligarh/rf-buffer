@@ -31,6 +31,7 @@ def main():
         window = SettingsWindow(Path(temporary), discover=False)
         window.setAttribute(Qt.WA_DontShowOnScreen)
         window.character.setEditText(name)
+        window.hotbar.set_binding(3, 9)
         window.show()
         output = character_directory(Path(temporary), name)
         try:
@@ -39,6 +40,8 @@ def main():
             report = json.loads((output / "status.json").read_text(encoding="utf-8"))
             assert report["run_id"] == window.run_id
             assert report["mode"] == "waiting" and not report["casting_enabled"]
+            config = json.loads((output / "config.json").read_text(encoding="utf-8"))
+            assert (config["hotbar_row"], config["hotbar_slot"]) == (3, 9)
             assert not window.form_widget.isEnabled()
             first = window.run_id
             window.stop()

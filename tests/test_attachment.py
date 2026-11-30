@@ -13,6 +13,14 @@ def reader(pid):
 
 
 class AttachmentTests(unittest.TestCase):
+    def test_selected_binding_is_passed_to_each_fresh_snapshot(self):
+        source = Source("JASTIP", 5, 10)
+        source.reader, source.window = reader(1), Window(10, 1)
+        sample = SimpleNamespace(identity=(1, 100, "JASTIP"))
+        with (patch("rfbuffer.source.window_process_id", return_value=1),
+              patch("rfbuffer.source.read_snapshot", return_value=sample) as read):
+            self.assertIs(source.read(), sample)
+        read.assert_called_once_with(source.reader, 5, 10)
     def test_transient_world_change_retries_without_detaching_or_replaying(self):
         source = Source("JASTIP")
         source.reader, source.window = reader(1), Window(10, 1)

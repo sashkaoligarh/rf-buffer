@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 
 from .client import AVATAR_POINTER, ClientReader, read_state, u32, verify_build
-from .policy import Message, Player
+from .policy import Message, Player, validate_hotbar_binding
 from .effects import read_speed_buff
 from .effect_layout import SIGNATURES as EFFECT_SIGNATURES
 from .target_effects import TargetEffects
@@ -79,15 +79,19 @@ class HotbarSlot:
     is_speed: bool
     range_hint: float | None
     state: str
+    row: int = 1
+    slot: int = 5
 
 
-def read_hotbar_slot(reader):
-    """Inspect configured row 1 / slot 5; never invokes a game function.
+def read_hotbar_slot(reader, hotbar_row=1, hotbar_slot=5):
+    """Inspect the configured binding; never invokes a game function.
 
     The UI slot and inventory object are independent views of the same binding.
     Track and reread only the relevant fields, excluding clocks/cooldown fields.
     The definition range remains a hint, not proof of effective cast distance.
     """
+    validate_hotbar_binding(hotbar_row, hotbar_slot)
+    row_index, slot_index = hotbar_row - 1, hotbar_slot - 1
     observed = {}
 
     def read(address, size):
@@ -102,7 +106,7 @@ def read_hotbar_slot(reader):
         for (address, size), expected in observed.items():
             if reader.read(address, size) != expected:
                 raise ValueError("Hotbar binding changed during read")
-        return HotbarSlot(selected_row, name, speed, radius, state)
+        return HotbarSlot(selected_row, name, speed, radius, state, hotbar_row, hotbar_slot)
 
     ui = pointer(word(HOTBAR_POINTER))
     manager = pointer(word(HOTBAR_MANAGER_POINTER))
@@ -114,13 +118,13 @@ def read_hotbar_slot(reader):
     if read(manager + 0x10, 1)[0] != 5:
         raise ValueError("Invalid hotbar row count")
     rows = pointer(word(manager + 0xC))
-    row = read(rows, 16)
+    row = read(rows + row_index * 16, 16)
     row_vtable, items, slot_count, populated = struct.unpack("<IIB3xI", row)
     if row_vtable != 0xA477D8 or slot_count != 10 or populated != 1:
         raise ValueError("Unverified hotbar row")
     pointer(items)
-    item = word(items + 4 * 4)
-    ui_id = word(ui + 0x330 + 4 * 0x444 + 0x5C)
+    item = word(items + slot_index * 4)
+    ui_id = word(ui + 0x330 + row_index * 0x2CC8 + slot_index * 0x444 + 0x5C)
     if item == 0:
         if ui_id != 0xFFFFFFFF:
             raise ValueError("Hotbar UI and inventory disagree")
@@ -200,7 +204,7 @@ def read_player(reader, actor):
 
 
 def read_speed_hint(reader, avatar):
-    """Diagnostic only: current/last ability does not prove the F5 slot."""
+    """Diagnostic only: current/last ability does not prove the configured binding."""
     skill = reader.read(avatar + 0x328, 0x24)
     record = struct.unpack_from("<I", skill, 0x10)[0]
     if not record:
@@ -219,7 +223,7 @@ def read_speed_hint(reader, avatar):
     return name, radius
 
 
-def read_snapshot(reader):
+def read_snapshot(reader, hotbar_row=1, hotbar_slot=5):
     state = read_state(reader)
     avatar = state.identity[1]
     manager = pointer(u32(reader, ACTORS_POINTER))
@@ -241,7 +245,7 @@ def read_snapshot(reader):
             observations.append(read_player(reader, actor))
         except (OSError, ValueError, UnicodeError):
             skipped += 1
-    hotbar = read_hotbar_slot(reader)
+    hotbar = read_hotbar_slot(reader, hotbar_row, hotbar_slot)
     if (
         u32(reader, AVATAR_POINTER) != avatar
         or u32(reader, ACTORS_POINTER) != manager
@@ -293,8 +297,10 @@ class SpeechCursor:
 
 
 class Source:
-    def __init__(self, character):
+    def __init__(self, character, hotbar_row=1, hotbar_slot=5):
+        validate_hotbar_binding(hotbar_row, hotbar_slot)
         self.character = character
+        self.hotbar_row, self.hotbar_slot = hotbar_row, hotbar_slot
         self.reader = self.window = None
         self.target_effects = TargetEffects()
 
@@ -343,7 +349,7 @@ class Source:
                 raise ValueError("Game window changed")
             for attempt in range(3):
                 try:
-                    result = read_snapshot(self.reader)
+                    result = read_snapshot(self.reader, self.hotbar_row, self.hotbar_slot)
                     break
                 except ValueError as error:
                     if attempt == 2 or str(error) not in (

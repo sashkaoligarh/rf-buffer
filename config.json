@@ -1,8 +1,18 @@
 {
   "character": "JASTIP",
-  "guilds": ["Espada", "Espadaa"],
-  "keywords": ["вв", "ускорение", "velo", "velocity", "speed", "dd", "мудщ"],
-  "hotkey": "F5",
+  "guilds": [
+    "Espada",
+    "Espadaa"
+  ],
+  "keywords": [
+    "вв",
+    "ускорение",
+    "velo",
+    "velocity",
+    "speed",
+    "dd",
+    "мудщ"
+  ],
   "hotbar_row": 1,
   "hotbar_slot": 5,
   "request_ttl": 20.0,
