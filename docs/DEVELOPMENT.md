@@ -96,7 +96,7 @@ local-release/
 | `rfbuffer/source.py`, `client.py` | Проверка клиента и согласованные снимки |
 | `rfbuffer/policy.py` | Фильтры, очередь, интервалы и TTL |
 | `rfbuffer/effects.py`, `target_effects.py` | Чтение активного Ускорения |
-| `rfbuffer/action.py`, `native/action*` | Проверки перед действием и IPC v4 |
+| `rfbuffer/action.py`, `native/action*` | Проверки перед действием и IPC v5 |
 | `tools/build_windows.py`, `RFBuffer.spec` | Упаковка Windows-релиза |
 | `knowledge/client.md` | Подтверждённое устройство изученного клиента |
 

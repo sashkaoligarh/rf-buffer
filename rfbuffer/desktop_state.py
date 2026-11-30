@@ -80,7 +80,7 @@ def health(report, alive, character, now=None):
     if slot.get("selected_row") != row or not slot.get("is_speed"):
         return "Проверьте панель", f"Ускорение: строка {row}, ячейка {button}. В игре должна быть выбрана строка {row}."
     if mode == "buffer" and report.get("casting_enabled"):
-        return "Работает в фоне", "Обрабатывает новые просьбы. Ускорение уже на цели — пропуск."
+        return "Работает в фоне", "Обрабатывает новые просьбы. После смерти или снятия баффа попросите снова."
     return "Только наблюдение", "Игровые действия выключены."
 
 

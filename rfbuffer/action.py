@@ -90,6 +90,8 @@ def prepare(source, target_name):
         "guild": target.guild, "skill": slot.name, "row": slot.row, "slot": slot.slot,
         "speed_buff_present": target.speed_buff,
         "speed_buff_source": target.buff_source,
+        "effect_baseline": {"source": target.buff_source, "actor_id": target.actor_id, "actor": target.actor,
+                            "present": target.speed_buff, "revision": target.buff_revision},
         "distance_world_units": round(distance, 2), "range_hint": slot.range_hint,
         "cast_confirmed": False,
     }
@@ -118,7 +120,7 @@ def dispatch(window, request, *, execute=False, expired=False):
     kernel.UnmapViewOfFile.argtypes, kernel.UnmapViewOfFile.restype = [ctypes.c_void_p], W.BOOL
     kernel.CloseHandle.argtypes, kernel.CloseHandle.restype = [W.HANDLE], W.BOOL
     # Never retry an ambiguous attempt or reuse a request nonce.
-    request.magic, request.pid, request.tid = 0x52464134, pid.value, tid
+    request.magic, request.pid, request.tid = 0x52464135, pid.value, tid
     request.cookie = secrets.randbelow(0xFFFFFFFE) + 1
     request.execute = int(execute)
     request.phase = request.result = request.invoked = 0
@@ -183,7 +185,7 @@ class Executor:
             self.last_result = {"target": name, "result": "preflight_rejected",
                                 "error": str(error), "invoked": False, "cast_confirmed": False}
             return self.last_result
-        if plan.get("speed_buff_present") is True:
+        if plan.get("speed_buff_present") is True and plan.get("speed_buff_source") == "target_client":
             self.last_result = {**plan, "result": "already_buffed", "invoked": False}
             return self.last_result
         try:

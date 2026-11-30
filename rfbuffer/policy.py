@@ -97,6 +97,7 @@ class Player:
     buff_source: str = "jastip_view"
     buff_pid: int = 0
     buff_avatar: int = 0
+    buff_revision: tuple | None = None
 
     def distance(self, origin):
         values = (*self.xyz, *origin)
@@ -122,6 +123,7 @@ class Queue:
         self.last_confirmed = {}
         self.last_submitted = {}
         self.attempts = {}
+        self.effect_baselines = {}
         self.consumed = OrderedDict()
         self.last_attempt = -math.inf
 
@@ -131,6 +133,7 @@ class Queue:
         self.last_confirmed.clear()
         self.last_submitted.clear()
         self.attempts.clear()
+        self.effect_baselines.clear()
         self.consumed.clear()
         self.last_attempt = -math.inf
 
@@ -164,6 +167,7 @@ class Queue:
     def consume(self, name):
         key = name.casefold()
         self.attempts.pop(key, None)
+        self.effect_baselines.pop(key, None)
         request = self.pending.pop(key, None)
         if request is not None:
             self.consumed[key] = request.message_key
@@ -181,10 +185,19 @@ class Queue:
         if player.guild.casefold() not in {v.casefold() for v in self.settings.guilds}:
             return "wrong_guild", player, None
         distance = player.distance(origin)
-        if player.speed_buff is True:
+        if player.speed_buff is True and player.buff_source == "target_client":
             return "already_buffed", player, distance
         if player.speed_buff is None:
             return "buff_state_unknown", player, distance
+        baseline = self.effect_baselines.get(request.author.casefold())
+        if (player.speed_buff is True and baseline
+                and baseline["source"] == player.buff_source == "jastip_view"
+                and baseline["actor_id"] == player.actor_id
+                and baseline["actor"] == player.actor
+                and (baseline["present"] is False
+                     or (baseline["revision"] is not None and player.buff_revision is not None
+                         and tuple(baseline["revision"]) != player.buff_revision))):
+            return "effect_observed", player, distance
         if radius is None or not math.isfinite(radius) or radius <= 0:
             return "range_unverified", player, distance
         if not math.isfinite(distance) or distance > radius:
@@ -231,7 +244,7 @@ class Queue:
             # message may queue another attempt; this one must never replay.
             self.consume(key)
 
-    def awaiting_effect(self, name, now):
+    def awaiting_effect(self, name, now, baseline=None):
         """Retain a completed, nonfaulted invocation until an effect is observed.
 
         Retry only after fresh eligibility/effect checks, within the original
@@ -242,6 +255,8 @@ class Queue:
         self.last_attempt = now
         self.last_submitted[key] = now
         self.attempts[key] = self.attempts.get(key, 0) + 1
+        if baseline is not None:
+            self.effect_baselines.setdefault(key, baseline)
         self.pending.move_to_end(key)
 
     def deferred(self, name, now):

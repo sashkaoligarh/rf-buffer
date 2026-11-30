@@ -7,3 +7,12 @@ SIGNATURES = {
     0x412810: "558bec51894dfc8b45fc33c9837804ff0f94c18bc18be55dc3",
     0x43AF1D: "8b55d0c6421e08",
 }
+
+# APPLIED_SF::AddSFItem: the application stamp is replaced both on refresh
+# and on insertion, at [applied + category*8 + 8][profit*4][slot*4].
+# For ordinary beneficial effects this is the pointer at applied + 0x0C.
+# Compared only for change; never used to predict buff expiry.
+OBSERVATION_SIGNATURES = {
+    0x43BC8C: "ff15ec15a4000fb64d088b55e48d4cca080fb655ff8b0c918b55e8890491",
+    0x43BDFA: "ff15ec15a4000fb64d088b55e48d4cca080fb655ff0fb675088b7de48d7477180fb67dff0fb6343e8b0c918904b1",
+}

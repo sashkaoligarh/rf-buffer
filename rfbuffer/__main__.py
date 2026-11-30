@@ -52,7 +52,7 @@ def describe(sample, settings):
             {
                 "name": p.name,
                 "guild": p.guild,
-                "speed_buff": "present" if p.speed_buff is True else (
+                "speed_buff": ("present" if p.buff_source == "target_client" else "partial_present") if p.speed_buff is True else (
                     "not_observed" if p.speed_buff is False else "unknown"),
                 "speed_buff_source": p.buff_source,
                 "distance_world_units": round(p.distance(sample.origin), 2),
@@ -243,7 +243,7 @@ def monitor(args, settings, control=None):
                             queue.consume(request.author)
                         elif (outcome["result"] == "invoked_unconfirmed"
                               and outcome.get("invoked") is True and executor.enabled):
-                            queue.awaiting_effect(request.author, now)
+                            queue.awaiting_effect(request.author, now, outcome.get("effect_baseline"))
                         elif outcome.get("invoked") is False and executor.enabled:
                             queue.deferred(request.author, now)
                         else:

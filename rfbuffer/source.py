@@ -11,8 +11,8 @@ from dataclasses import dataclass
 
 from .client import AVATAR_POINTER, ClientReader, read_state, u32, verify_build
 from .policy import Message, Player, validate_hotbar_binding
-from .effects import read_speed_buff
-from .effect_layout import SIGNATURES as EFFECT_SIGNATURES
+from .effects import read_speed_observation
+from .effect_layout import SIGNATURES as EFFECT_SIGNATURES, OBSERVATION_SIGNATURES
 from .target_effects import TargetEffects
 from .windows import game_windows, window_process_id
 
@@ -21,6 +21,7 @@ HOTBAR_POINTER = 0x233B680
 HOTBAR_MANAGER_POINTER = 0x23DB0AC  # inventory manager entry 6
 SIGNATURES = {
     **EFFECT_SIGNATURES,
+    **OBSERVATION_SIGNATURES,
     0x408070: "558bec51894dfc8b45fc05d43f00008be55dc3",
     0x444340: "558bec51894dfc6a208b4508508b4dfc81c1d43f000051",
     0x43F5B0: "558bec51894dfc68000100008b4508508b4dfc83c10851",
@@ -182,16 +183,17 @@ def read_player(reader, actor):
     ):
         raise ValueError("Player or message changed during read")
     speed_buff = None
+    buff_revision = None
     if guild.casefold() in ("espada", "espadaa"):
         try:
-            speed_buff = read_speed_buff(reader, actor)
+            speed_buff, buff_revision = read_speed_observation(reader, actor)
         except (OSError, ValueError):
             # Keep the speech cursor intact; an unknown effect state blocks
             # gameplay until a consistent observation becomes available.
             pass
     if reader.read(actor, 0x30) != header[:0x30]:
         raise ValueError("Player changed during effect read")
-    player = Player(actor, actor_id, name, guild, xyz, speed_buff)
+    player = Player(actor, actor_id, name, guild, xyz, speed_buff, buff_revision=buff_revision)
     message = None
     if body and channel in (0, 7):
         message = Message(

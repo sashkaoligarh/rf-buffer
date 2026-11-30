@@ -75,7 +75,13 @@ static DWORD checkRecipientClient(HANDLE process, const Action* request, DWORD s
     return result == LayoutMismatch ? TargetStateUnavailable : result;
 }
 static DWORD checkTargetBuff(const Action* request, DWORD skillCode) {
-    if (!request->buffPid && !request->buffAvatar) return checkSpeedBuff(request->target, skillCode);
+    if (!request->buffPid && !request->buffAvatar) {
+        // Foreign APPLIED_SF can retain Speed after death/respawn. Validate the
+        // readable layout, but only the recipient's own client may veto a new
+        // explicit request on the basis that Speed is already active.
+        const DWORD result = checkSpeedBuff(request->target, skillCode);
+        return result == AlreadyBuffed ? Validated : result;
+    }
     if (!request->buffPid || !request->buffAvatar || request->buffPid == GetCurrentProcessId())
         return TargetStateUnavailable;
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, request->buffPid);

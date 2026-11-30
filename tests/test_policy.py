@@ -1,5 +1,6 @@
 import math
 import unittest
+from dataclasses import replace
 
 from rfbuffer.policy import Message, Player, Queue, Settings
 
@@ -9,10 +10,45 @@ def msg(body="вв плиз", author="Guildie", channel="local", key=1):
 
 
 def player(guild="Espada", x=10, name="Guildie", speed_buff=False):
-    return Player(0x20000, 99, name, guild, (x, 0, 0), speed_buff)
+    return Player(0x20000, 99, name, guild, (x, 0, 0), speed_buff, buff_source="target_client")
 
 
 class PolicyTests(unittest.TestCase):
+    def test_new_request_after_death_is_not_blocked_by_stale_foreign_speed(self):
+        queue = Queue(Settings())
+        remote = replace(player(speed_buff=True), buff_source="jastip_view", buff_revision=(100,))
+        queue.add(msg(), 0)
+        self.assertEqual(queue.candidates(0, [remote], (0, 0, 0), 165)[0][1], "eligible")
+        queue.awaiting_effect("Guildie", 0, {"source": "jastip_view", "actor_id":99,"actor":0x20000,
+                                          "present": True, "revision": (100,)})
+        remote = replace(remote, buff_revision=(101,))
+        self.assertEqual(queue.candidates(1, [remote], (0, 0, 0), 165)[0][1], "effect_observed")
+        # Death elsewhere is not reported in JASTIP: same stale positive after 50s.
+        self.assertEqual(queue.add(msg(key=2), 50), "queued")
+        self.assertEqual(queue.candidates(50, [remote], (0, 0, 0), 165)[0][1], "eligible")
+        self.assertFalse(queue.last_confirmed)
+
+    def test_old_foreign_positive_is_not_new_effect_evidence(self):
+        queue = Queue(Settings())
+        remote = replace(player(speed_buff=True), buff_source="jastip_view", buff_revision=(100,))
+        queue.add(msg(), 0)
+        queue.awaiting_effect("Guildie", 1, {"source":"jastip_view", "actor_id":99,"actor":0x20000,
+                                          "present":True, "revision":(100,)})
+        self.assertEqual(queue.candidates(1.5, [remote], (0, 0, 0), 165)[0][1], "waiting_effect")
+        self.assertEqual(queue.candidates(2, [remote], (0, 0, 0), 165)[0][1], "eligible")
+        # Memory reuse / another actor cannot count as refresh of this recipient.
+        other = replace(remote, actor_id=100, buff_revision=(101,))
+        self.assertNotEqual(queue.candidates(2, [other], (0, 0, 0), 165)[0][1], "effect_observed")
+        self.assertEqual(queue.candidates(2, [replace(remote, buff_revision=(101,))], (0, 0, 0), 165)[0][1], "effect_observed")
+
+    def test_partial_effect_appearing_after_absence_completes_waiting_request(self):
+        queue = Queue(Settings())
+        queue.add(msg(), 0)
+        queue.awaiting_effect("Guildie", 1, {"source":"jastip_view", "actor_id":99,"actor":0x20000,
+                                          "present":False, "revision":()})
+        remote = replace(player(speed_buff=True), buff_source="jastip_view", buff_revision=(0,))
+        self.assertEqual(queue.candidates(1.5, [remote], (0, 0, 0), 165)[0][1], "effect_observed")
+
     def test_invocation_waits_for_effect_and_does_not_replay_after_removal(self):
         queue = Queue(Settings())
         queue.add(msg(), 0)

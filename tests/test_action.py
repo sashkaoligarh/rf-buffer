@@ -10,8 +10,10 @@ from rfbuffer.policy import Player
 from rfbuffer.source import HotbarSlot, Observation, Snapshot
 
 
-def source(*, character="JASTIP", guild="Espada", distance=50, row=1, speed=True, duplicate=False, speed_buff=False):
-    player = Player(0x20000, 77, "oligarh", guild, (distance, 0, 0), speed_buff)
+def source(*, character="JASTIP", guild="Espada", distance=50, row=1, speed=True, duplicate=False, speed_buff=False,
+           buff_source="target_client"):
+    player = Player(0x20000, 77, "oligarh", guild, (distance, 0, 0), speed_buff,
+                    buff_source=buff_source, buff_pid=23, buff_avatar=0x50000)
     observations = (Observation(player, None),) * (2 if duplicate else 1)
     snapshot = Snapshot((1, 0x30000, character, "Map"), 1, (0, 0, 0), observations,
         165, "Ускорение", hotbar=HotbarSlot(row, "Ускорение", speed, 165, "speed"))
@@ -20,6 +22,23 @@ def source(*, character="JASTIP", guild="Espada", distance=50, row=1, speed=True
 
 
 class ActionTests(unittest.TestCase):
+    def test_stale_foreign_buff_does_not_veto_explicit_request(self):
+        game = source(speed_buff=True, buff_source="jastip_view")
+        game.window = Mock()
+        executor = Executor(game)
+        outcome = {"transport_returncode":0,"phase":2,"callback_matches":True,
+                   "foreground_unchanged":True,"result":"invoked_unconfirmed",
+                   "invoked":True,"cast_confirmed":False}
+        with (patch("rfbuffer.action.u32", return_value=88),
+              patch("rfbuffer.action.dispatch", return_value=outcome) as dispatch):
+            result = executor.attempt("oligarh")
+        self.assertTrue(result["invoked"])
+        self.assertFalse(result["cast_confirmed"])
+        request = dispatch.call_args.args[1]
+        self.assertEqual((request.buffPid,request.buffAvatar),(0,0))
+        self.assertEqual(result["effect_baseline"], {"source":"jastip_view","actor_id":77,"actor":0x20000,
+                                                   "present":True,"revision":None})
+
     def test_recipient_client_identity_is_bound_to_native_request(self):
         game = source()
         sample = game.read.return_value

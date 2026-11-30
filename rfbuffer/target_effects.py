@@ -89,7 +89,7 @@ class TargetEffects:
                     except (OSError, ValueError, RuntimeError):
                         present, pid, avatar = None, 0, 0
                 player = replace(player, speed_buff=present, buff_source="target_client",
-                                 buff_pid=pid, buff_avatar=avatar)
+                                 buff_pid=pid, buff_avatar=avatar, buff_revision=None)
                 observation = replace(observation, player=player)
             observations.append(observation)
         return replace(sample, observations=tuple(observations))

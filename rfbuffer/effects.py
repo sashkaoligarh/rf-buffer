@@ -13,6 +13,15 @@ SPEED_CODE = 0xF0000005
 
 
 def read_speed_buff(reader, actor):
+    return _read_speed(reader, actor, revision=False)[0]
+
+
+def read_speed_observation(reader, actor):
+    """Partial foreign view plus application stamps, never a duration estimate."""
+    return _read_speed(reader, actor, revision=True)
+
+
+def _read_speed(reader, actor, *, revision):
     observed = {}
 
     def read(address, size):
@@ -32,6 +41,7 @@ def read_speed_buff(reader, actor):
             or word(actor + APPLIED_OFFSET + 0x28) != actor + 0x54C):
         raise ValueError("Unverified applied-effect layout")
     present = False
+    stamps = []
     for index in range(count):
         record = read(slots + index * SLOT_SIZE, 0x1C)
         vtable, item_index, code = struct.unpack_from("<III", record)
@@ -46,7 +56,12 @@ def read_speed_buff(reader, actor):
         if b"\0" not in name or name.split(b"\0", 1)[0] != "Ускорение".encode("cp1251"):
             raise ValueError("Active Speed definition mismatch")
         present = True
+        if revision:
+            applied = struct.unpack_from("<I", header, 0x0C)[0]
+            if not 0x10000 <= applied <= 0xFFFFFFFF - CAPACITY * 4 or applied % 4:
+                raise ValueError("Invalid effect application-stamp array")
+            stamps.append(word(applied + index * 4))
     for (address, size), expected in observed.items():
         if reader.read(address, size) != expected:
             raise ValueError("Applied effects changed during read")
-    return present
+    return present, tuple(stamps)

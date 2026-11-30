@@ -56,7 +56,7 @@ class MonitorTests(unittest.TestCase):
 
     def sample(self, when, first_tick=1, second_tick=1, first_buff=False, second_buff=False):
         observations = tuple(Observation(
-            Player(0x20000 + i * 0x10000, i + 1, name, "Espada", (1, 2, 3), buff),
+            Player(0x20000 + i * 0x10000, i + 1, name, "Espada", (1, 2, 3), buff, buff_source="target_client"),
             Message((tick,), name, "вв", channel))
             for i, (name, tick, buff, channel) in enumerate((
                 ("First", first_tick, first_buff, "local"),
@@ -74,6 +74,22 @@ class MonitorTests(unittest.TestCase):
             self.sample(5, 2, 2, False, False),  # Removed effects must not replay old requests.
         ])
         self.assertEqual(calls, [(2, "First"), (3, "Second"), (4, "Second")])
+        self.assertFalse(reports[-1]["pending"])
+        self.assertFalse(reports[-1]["last_action"]["cast_confirmed"])
+
+    def test_foreign_stale_positive_waits_for_refresh_and_does_not_block_new_request(self):
+        samples = []
+        for when, tick, stamp in ((1,1,100),(2,2,100),(2.5,2,100),(3,2,100),
+                                  (3.5,2,101),(4,2,101),(52,2,101),(53,3,101),(54,3,102),(55,3,102)):
+            sample = self.sample(when, first_tick=tick)
+            observation = sample.observations[0]
+            remote = replace(observation.player, speed_buff=True, buff_source="jastip_view", buff_revision=(stamp,))
+            samples.append(replace(sample, observations=(replace(observation,player=remote),sample.observations[1])))
+        outcomes = [{"result":"invoked_unconfirmed","invoked":True,"cast_confirmed":False,
+                     "effect_baseline":{"source":"jastip_view","actor_id":1,"actor":0x20000,
+                                        "present":True,"revision":(stamp,)}} for stamp in (100,100,101)]
+        calls, reports = self.run_sequence(samples, outcomes)
+        self.assertEqual(calls, [(2,"First"),(3,"First"),(53,"First")])
         self.assertFalse(reports[-1]["pending"])
         self.assertFalse(reports[-1]["last_action"]["cast_confirmed"])
 
@@ -112,7 +128,7 @@ class MonitorTests(unittest.TestCase):
     def test_status_write_failures_do_not_stop_or_replay_actions(self):
         for permanently_locked in (False, True):
             with self.subTest(permanently_locked=permanently_locked):
-                player = Player(0x20000, 1, "Guildie", "Espada", (1, 2, 3), False)
+                player = Player(0x20000, 1, "Guildie", "Espada", (1, 2, 3), False, buff_source="target_client")
                 samples = [Snapshot(
                     (1, 0x30000, "JASTIP", "Map"), when, (0, 0, 0),
                     (Observation(replace(player, speed_buff=when >= 3), Message((tick,), "Guildie", "вв", "local")),),
@@ -163,7 +179,7 @@ class MonitorTests(unittest.TestCase):
         self.assertFalse(reports[-1]["last_action"]["cast_confirmed"])
 
     def test_new_whisper_executes_once_and_repeat_is_not_confirmed(self):
-        player = Player(0x20000, 1, "Guildie", "Espada", (1, 2, 3), False)
+        player = Player(0x20000, 1, "Guildie", "Espada", (1, 2, 3), False, buff_source="target_client")
         samples = [Snapshot(
             (1, 0x30000, "JASTIP", "Map"), when, (0, 0, 0),
             (Observation(player, Message((tick,), "Guildie", "ВВ", "whisper_in")),),
@@ -187,7 +203,7 @@ class MonitorTests(unittest.TestCase):
         self.assertFalse(status["last_action"]["cast_confirmed"])
 
     def test_buff_detected_by_executor_consumes_request_without_retry(self):
-        player = Player(0x20000, 1, "Guildie", "Espada", (1, 2, 3), False)
+        player = Player(0x20000, 1, "Guildie", "Espada", (1, 2, 3), False, buff_source="target_client")
         samples = [Snapshot(
             (1, 0x30000, "JASTIP", "Map"), when, (0, 0, 0),
             (Observation(player, Message((tick,), "Guildie", "вв", "local")),),
@@ -210,7 +226,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(status["pending"], [])
 
     def test_stop_after_request_before_next_status_write_closes_source(self):
-        player = Player(0x20000, 1, "Guildie", "Espada", (1, 2, 3), False)
+        player = Player(0x20000, 1, "Guildie", "Espada", (1, 2, 3), False, buff_source="target_client")
         samples = [
             Snapshot(
                 (1, 0x30000, "JASTIP", "Map"),

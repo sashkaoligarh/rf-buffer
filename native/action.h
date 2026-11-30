@@ -3,8 +3,8 @@
 #include <cstdio>
 
 // Separate protocol and DLL from the approved ping-only diagnostic.
-constexpr DWORD kActionMagic = 0x52464134;
-constexpr wchar_t kActionMessage[] = L"RFBuffer.SingleAction.v4";
+constexpr DWORD kActionMagic = 0x52464135;
+constexpr wchar_t kActionMessage[] = L"RFBuffer.SingleAction.v5";
 enum ActionResult : DWORD {
     Pending = 0, Validated = 1, InvokedUnconfirmed = 2,
     WrongCharacter = 10, WrongTarget = 11, WrongGuild = 12,

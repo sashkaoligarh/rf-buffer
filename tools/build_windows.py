@@ -100,7 +100,9 @@ def main():
             "Настройки сохраняются в %LOCALAPPDATA%\\RFBuffer; кнопка Журнал открывает журнал персонажа.\n\n"
             "Работает по новым просьбам Espada/Espadaa в белом чате и входящих ЛС.\n"
             "Слова: вв, ускорение, velo, velocity, speed, dd, мудщ; регистр не важен.\n"
-            "При активном Ускорении просьба пропускается, при неизвестном состоянии ожидает проверки.\n"
+            "Если клиент получателя открыт на этом ПК, его активное Ускорение пропускается.\n"
+            "Для остальных новая просьба обновляет бафф: старая запись после смерти не блокирует его.\n"
+            "У удалённого игрока возможно обновление ещё активного баффа. Ошибка чтения блокирует попытку.\n"
             "Пауза по умолчанию 1 секунда. После перезапуска игры ищет выбранное имя заново.\n"
             "Просьбы во время чужого баффа ждут в очереди. Если эффект не обнаружен,\n"
             "до трёх попыток с заданной паузой в пределах исходного срока заявки.\n"
@@ -115,7 +117,7 @@ def main():
             "application": "RFBuffer", "version": package_version, "built_utc": datetime.now(UTC).isoformat(),
             "source_commit": os.environ.get("GITHUB_SHA"),
             "build_id": args.build_id,
-            "python": sys.version, "settings": "fresh", "ipc": 4,
+            "python": sys.version, "settings": "fresh", "ipc": 5,
             "dependencies": {name: version(name) for name in ("pyinstaller", "pyside6-essentials", "pillow")},
         }, indent=2), encoding="utf-8")
         hashes = []
