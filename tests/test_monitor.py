@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -11,13 +12,110 @@ from rfbuffer.source import Observation, Snapshot
 
 
 class MonitorTests(unittest.TestCase):
+    def run_sequence(self, samples, outcomes=None, durations=None):
+        clock = [0.0]
+        samples = iter(samples)
+        outcomes = iter(outcomes or [])
+        durations = iter(durations or [])
+        calls = []
+        reports = []
+        source = Mock()
+        executor = Mock(enabled=True, last_result=None)
+
+        def read():
+            try:
+                sample = next(samples)
+            except StopIteration:
+                raise KeyboardInterrupt
+            clock[0] = sample.when
+            return sample
+
+        def attempt(name):
+            calls.append((clock[0], name))
+            clock[0] += next(durations, 0)
+            result = next(outcomes, {"result": "invoked_unconfirmed", "invoked": True,
+                                     "cast_confirmed": False})
+            if result.get("invoked") is None:
+                executor.enabled = False
+            executor.last_result = result
+            return result
+
+        source.read.side_effect = read
+        executor.attempt.side_effect = attempt
+        with tempfile.TemporaryDirectory() as directory:
+            args = SimpleNamespace(output=Path(directory), seconds=0, once=False, cast=True)
+            with (patch("rfbuffer.__main__.Source", return_value=source),
+                  patch("rfbuffer.__main__.Executor", return_value=executor),
+                  patch("rfbuffer.__main__.time.monotonic", side_effect=lambda: clock[0]),
+                  patch("rfbuffer.__main__.time.sleep"),
+                  patch("rfbuffer.__main__.write_status", side_effect=lambda path, report: reports.append(report)),
+                  patch("rfbuffer.__main__.sys.stdout")):
+                self.assertEqual(monitor(args, Settings()), 0)
+        source.close.assert_called_once()
+        return calls, reports
+
+    def sample(self, when, first_tick=1, second_tick=1, first_buff=False, second_buff=False):
+        observations = tuple(Observation(
+            Player(0x20000 + i * 0x10000, i + 1, name, "Espada", (1, 2, 3), buff),
+            Message((tick,), name, "вв", channel))
+            for i, (name, tick, buff, channel) in enumerate((
+                ("First", first_tick, first_buff, "local"),
+                ("Second", second_tick, second_buff, "whisper_in"))))
+        return Snapshot((1, 0x40000, "JASTIP", "Map"), when, (0, 0, 0), observations, 165, "Ускорение")
+
+    def test_request_during_another_cast_waits_and_retries_until_effect(self):
+        calls, reports = self.run_sequence([
+            self.sample(1), self.sample(2, first_tick=2),
+            self.sample(2.4, 2, 2),
+            self.sample(3, 2, 2, True),  # First effect; Second's first invocation is rejected by game.
+            self.sample(3.5, 2, 2, True),
+            self.sample(4, 2, 2, True),  # Same Second request retries, no new chat required.
+            self.sample(4.4, 2, 2, True, True),
+            self.sample(5, 2, 2, False, False),  # Removed effects must not replay old requests.
+        ])
+        self.assertEqual(calls, [(2, "First"), (3, "Second"), (4, "Second")])
+        self.assertFalse(reports[-1]["pending"])
+        self.assertFalse(reports[-1]["last_action"]["cast_confirmed"])
+
+    def test_slow_action_does_not_rebaseline_away_next_players_request(self):
+        calls, _ = self.run_sequence([
+            self.sample(1), self.sample(2, first_tick=2),
+            self.sample(5.2, 2, 2, True),  # Request arrived during a 3-second call.
+            self.sample(6, 2, 2, True),
+            self.sample(7, 2, 2, True, True),
+        ], durations=[3])
+        self.assertEqual(calls, [(2, "First"), (6, "Second")])
+
+    def test_simultaneous_requests_are_fair_and_stop_after_three_attempts(self):
+        calls, reports = self.run_sequence([self.sample(1)] + [
+            self.sample(t, 2, 2) for t in range(2, 9)])
+        self.assertEqual(calls, [(2, "First"), (3, "Second"), (4, "First"),
+                                 (5, "Second"), (6, "First"), (7, "Second")])
+        self.assertTrue(all(b[0] - a[0] >= 1 for a, b in zip(calls, calls[1:])))
+        self.assertEqual(reports[-1]["pending"][0]["status"], "attempts_exhausted")
+
+    def test_busy_keeps_request_and_unknown_effect_does_not_dispatch(self):
+        calls, _ = self.run_sequence([
+            self.sample(1), self.sample(2, first_tick=2),
+            self.sample(3, 2, first_buff=None),
+            self.sample(4, 2), self.sample(5, 2, first_buff=True),
+        ], outcomes=[{"result": "busy", "invoked": False, "cast_confirmed": False}])
+        self.assertEqual(calls, [(2, "First"), (4, "First")])
+
+    def test_uncertain_call_is_never_retried_and_blocks_other_calls(self):
+        calls, reports = self.run_sequence([self.sample(1)] + [
+            self.sample(t, 2, 2) for t in range(2, 6)], outcomes=[
+                {"result": "transport_uncertain", "invoked": None, "cast_confirmed": False}])
+        self.assertEqual(calls, [(2, "First")])
+        self.assertFalse(reports[-1]["casting_enabled"])
+
     def test_status_write_failures_do_not_stop_or_replay_actions(self):
         for permanently_locked in (False, True):
             with self.subTest(permanently_locked=permanently_locked):
                 player = Player(0x20000, 1, "Guildie", "Espada", (1, 2, 3), False)
                 samples = [Snapshot(
                     (1, 0x30000, "JASTIP", "Map"), when, (0, 0, 0),
-                    (Observation(player, Message((tick,), "Guildie", "вв", "local")),),
+                    (Observation(replace(player, speed_buff=when >= 3), Message((tick,), "Guildie", "вв", "local")),),
                     165, "Ускорение") for when, tick in ((1, 1), (2, 2), (3, 2), (4, 2))]
                 source = Mock()
                 source.read.side_effect = samples
@@ -54,29 +152,15 @@ class MonitorTests(unittest.TestCase):
                 self.assertEqual(writes, 5)
 
     def test_repeated_local_request_waits_then_executes_once_without_replay(self):
-        player = Player(0x20000, 1, "Guildie", "Espada", (1, 2, 3), False)
-        samples = [Snapshot(
-            (1, 0x30000, "JASTIP", "Map"), when, (0, 0, 0),
-            (Observation(player, Message((tick,), "Guildie", "ВВ", "local")),),
-            165, "Ускорение") for when, tick in (
-                (1, 1), (2, 2), (2.5, 3), (2.99, 3), (3, 3), (4, 3), (5, 3), (6, 3))]
-        source = Mock()
-        source.read.side_effect = samples
-        executor = Mock(enabled=True)
-        executor.last_result = {"result": "invoked_unconfirmed", "invoked": True, "cast_confirmed": False}
-        executor.attempt.return_value = executor.last_result
-        with tempfile.TemporaryDirectory() as directory:
-            args = SimpleNamespace(output=Path(directory), seconds=0, once=False, cast=True)
-            with (patch("rfbuffer.__main__.Source", return_value=source),
-                  patch("rfbuffer.__main__.Executor", return_value=executor),
-                  patch("rfbuffer.__main__.time.monotonic", side_effect=[1, 2, 3]),
-                  patch("rfbuffer.__main__.time.sleep", side_effect=[None] * 7 + [KeyboardInterrupt]),
-                  patch("rfbuffer.__main__.sys.stdout")):
-                self.assertEqual(monitor(args, Settings()), 0)
-            status = json.loads((args.output / "status.json").read_text(encoding="utf-8"))
-        self.assertEqual(executor.attempt.call_count, 2)
-        self.assertEqual(status["pending"], [])
-        self.assertFalse(status["last_action"]["cast_confirmed"])
+        calls, reports = self.run_sequence([
+            self.sample(1), self.sample(2, first_tick=2),
+            self.sample(2.5, 2, first_buff=True),
+            self.sample(2.7, 3), self.sample(2.99, 3), self.sample(3, 3),
+            self.sample(3.2, 3, first_buff=True), self.sample(4, 3),
+        ])
+        self.assertEqual(calls, [(2, "First"), (3, "First")])
+        self.assertEqual(reports[-1]["pending"], [])
+        self.assertFalse(reports[-1]["last_action"]["cast_confirmed"])
 
     def test_new_whisper_executes_once_and_repeat_is_not_confirmed(self):
         player = Player(0x20000, 1, "Guildie", "Espada", (1, 2, 3), False)

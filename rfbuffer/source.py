@@ -272,6 +272,12 @@ class SpeechCursor:
         self.identity = None
         self.previous = {}
         self.when = None
+        self.action_delay = 0.0
+
+    def account_for_action(self, duration):
+        # A synchronous action can take longer than the normal polling gap.
+        # Preserve messages received during it; unrelated gaps still rebaseline.
+        self.action_delay += max(0.0, duration)
 
     def update(self, sample):
         current = {
@@ -281,8 +287,9 @@ class SpeechCursor:
         baseline = (
             sample.identity != self.identity
             or self.when is None
-            or sample.when - self.when > 2
+            or sample.when - self.when > 2 + self.action_delay
         )
+        self.action_delay = 0.0
         result = []
         if not baseline:
             for owner, message in current.items():

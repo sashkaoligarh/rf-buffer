@@ -148,6 +148,16 @@ class CursorTests(unittest.TestCase):
         cursor.update(self.snapshot(tick=0xFFFFFFFF))
         self.assertEqual(len(cursor.update(self.snapshot(t=1.2, tick=1))), 1)
 
+    def test_message_during_slow_action_is_retained_but_identity_still_checked(self):
+        cursor = SpeechCursor()
+        cursor.update(self.snapshot())
+        cursor.account_for_action(3)
+        self.assertEqual(len(cursor.update(self.snapshot(t=4.2, tick=2))), 1)
+        # The allowance is spent once, not a permanent removal of gap safety.
+        self.assertEqual(cursor.update(self.snapshot(t=8, tick=3)), [])
+        cursor.account_for_action(3)
+        self.assertEqual(cursor.update(self.snapshot(t=11, tick=4, identity=(2, 2, "JASTIP", "Map"))), [])
+
     def test_invisible_actor_does_not_keep_old_pointer(self):
         cursor = SpeechCursor()
         cursor.update(self.snapshot())

@@ -13,6 +13,52 @@ def player(guild="Espada", x=10, name="Guildie", speed_buff=False):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_invocation_waits_for_effect_and_does_not_replay_after_removal(self):
+        queue = Queue(Settings())
+        queue.add(msg(), 0)
+        queue.awaiting_effect("Guildie", 1)
+        self.assertIn("guildie", queue.pending)
+        self.assertEqual(queue.candidates(1.5, [player()], (0, 0, 0), 165)[0][1], "waiting_effect")
+        self.assertEqual(queue.candidates(2, [player(speed_buff=True)], (0, 0, 0), 165)[0][1], "effect_observed")
+        self.assertFalse(queue.pending)
+        self.assertFalse(queue.attempts)
+        self.assertFalse(queue.last_confirmed)
+        self.assertEqual(queue.candidates(3, [player()], (0, 0, 0), 165), [])
+        self.assertEqual(queue.add(msg(), 3), "already_processed")
+
+    def test_unobserved_effect_retries_are_bounded_and_do_not_extend_ttl(self):
+        queue = Queue(Settings(request_ttl=20))
+        queue.add(msg(), 0)
+        for when in (1, 2, 3):
+            self.assertEqual(queue.candidates(when, [player()], (0, 0, 0), 165)[0][1], "eligible")
+            queue.awaiting_effect("Guildie", when)
+            self.assertEqual(queue.pending["guildie"].received_at, 0)
+            self.assertEqual(queue.add(msg(key=when + 1), when), "already_queued")
+        self.assertEqual(queue.candidates(3.9, [player()], (0, 0, 0), 165)[0][1], "waiting_effect")
+        self.assertEqual(queue.candidates(4, [player()], (0, 0, 0), 165)[0][1], "attempts_exhausted")
+        self.assertFalse(queue.pending)
+        self.assertFalse(queue.attempts)
+        self.assertEqual(queue.add(msg(), 4), "already_processed")
+
+    def test_waiting_invocation_rotates_behind_other_recipients(self):
+        queue = Queue(Settings())
+        for name in ("First", "Second", "Third"):
+            queue.add(msg(author=name), 0)
+        queue.awaiting_effect("First", 1)
+        self.assertEqual(list(queue.pending), ["second", "third", "first"])
+        queue.deferred("Second", 2)
+        self.assertEqual(list(queue.pending), ["third", "first", "second"])
+        self.assertEqual(queue.pending["second"].received_at, 0)
+
+    def test_unknown_effect_and_expired_request_never_retry(self):
+        queue = Queue(Settings(request_ttl=3))
+        queue.add(msg(), 0)
+        queue.awaiting_effect("Guildie", 1)
+        self.assertEqual(queue.candidates(2, [player(speed_buff=None)], (0, 0, 0), 165)[0][1], "buff_state_unknown")
+        self.assertEqual(queue.candidates(3, [player()], (0, 0, 0), 165)[0][1], "expired")
+        self.assertFalse(queue.attempts)
+        self.assertEqual(queue.add(msg(), 4), "already_processed")
+
     def test_present_buff_consumes_request_and_removal_needs_new_message(self):
         queue = Queue(Settings())
         queue.add(msg(), 0)

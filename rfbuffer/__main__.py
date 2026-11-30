@@ -235,12 +235,20 @@ def monitor(args, settings, control=None):
                     else:
                         # All preparation is read-only; the DLL revalidates the
                         # target and slot again in JASTIP's window thread.
+                        action_started = time.monotonic()
                         outcome = executor.attempt(request.author)
                         now = time.monotonic()
+                        cursor.account_for_action(now - action_started)
                         if outcome["result"] == "already_buffed":
                             queue.consume(request.author)
+                        elif (outcome["result"] == "invoked_unconfirmed"
+                              and outcome.get("invoked") is True and executor.enabled):
+                            queue.awaiting_effect(request.author, now)
+                        elif outcome.get("invoked") is False and executor.enabled:
+                            queue.deferred(request.author, now)
                         else:
-                            queue.attempted(now, request.author if outcome.get("invoked") is not False else None)
+                            # Faulted/uncertain calls are consumed, never retried.
+                            queue.attempted(now, request.author)
                         status = outcome["result"]
                         if status != "already_buffed":
                             logger.info("Попытка: %s, %s; подтверждение баффа отсутствует.", request.author, status)
@@ -249,7 +257,7 @@ def monitor(args, settings, control=None):
                         "name": request.author,
                         "status": status,
                         "retry_after_seconds": round(queue.repeat_remaining(key, sample.when), 2)
-                        if status == "waiting_repeat_interval" else None,
+                        if status in ("waiting_repeat_interval", "waiting_effect") else None,
                         "guild": player.guild if player else None,
                         "distance_world_units": round(distance, 2)
                         if distance is not None

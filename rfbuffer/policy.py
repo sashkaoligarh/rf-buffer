@@ -113,12 +113,15 @@ class Request:
 
 
 class Queue:
+    MAX_ATTEMPTS = 3
+
     def __init__(self, settings):
         self.settings = settings
         self.identity = None
         self.pending = OrderedDict()
         self.last_confirmed = {}
         self.last_submitted = {}
+        self.attempts = {}
         self.consumed = OrderedDict()
         self.last_attempt = -math.inf
 
@@ -127,6 +130,7 @@ class Queue:
         self.pending.clear()
         self.last_confirmed.clear()
         self.last_submitted.clear()
+        self.attempts.clear()
         self.consumed.clear()
         self.last_attempt = -math.inf
 
@@ -140,10 +144,10 @@ class Queue:
             return "ignored_channel_or_self"
         if not s.requested(message.body):
             return "no_keyword"
+        if name in self.pending and now - self.pending[name].received_at >= s.request_ttl:
+            self.consume(name)
         if self.consumed.get(name) == message.key:
             return "already_processed"
-        if name in self.pending and now - self.pending[name].received_at >= s.request_ttl:
-            del self.pending[name]
         if name in self.pending:
             return "already_queued"
         if len(self.pending) >= s.max_queue:
@@ -159,6 +163,7 @@ class Queue:
 
     def consume(self, name):
         key = name.casefold()
+        self.attempts.pop(key, None)
         request = self.pending.pop(key, None)
         if request is not None:
             self.consumed[key] = request.message_key
@@ -190,17 +195,21 @@ class Queue:
         result = []
         for key, request in list(self.pending.items()):
             if now - request.received_at >= self.settings.request_ttl:
-                del self.pending[key]
+                self.consume(key)
                 result.append((request, "expired", None, None))
                 continue
             status, player, distance = self.evaluate(request, players, origin, radius)
             if status == "eligible" and self.repeat_remaining(key, now):
-                status = "waiting_repeat_interval"
+                status = "waiting_effect" if key in self.attempts else "waiting_repeat_interval"
+            elif status == "eligible" and self.attempts.get(key, 0) >= self.MAX_ATTEMPTS:
+                status = "attempts_exhausted"
+            if status == "already_buffed" and key in self.attempts:
+                # Observing an effect is not proof of which cast applied it.
+                status = "effect_observed"
             result.append((request, status, player, distance))
-            if status == "already_buffed":
+            if status in ("already_buffed", "effect_observed", "attempts_exhausted",
+                          "wrong_guild", "ambiguous_name"):
                 self.consume(key)
-            if status in ("wrong_guild", "ambiguous_name"):
-                del self.pending[key]
         # Keep the confirmation cache bounded during long-running sessions.
         self.last_confirmed = {
             n: t
@@ -221,6 +230,23 @@ class Queue:
             # Consume this request even without server confirmation. A fresh
             # message may queue another attempt; this one must never replay.
             self.consume(key)
+
+    def awaiting_effect(self, name, now):
+        """Retain a completed, nonfaulted invocation until an effect is observed.
+
+        Retry only after fresh eligibility/effect checks, within the original
+        TTL and a small attempt budget. Rotate behind other waiting recipients.
+        Transport-uncertain or faulted calls must never enter this path.
+        """
+        key = name.casefold()
+        self.last_attempt = now
+        self.last_submitted[key] = now
+        self.attempts[key] = self.attempts.get(key, 0) + 1
+        self.pending.move_to_end(key)
+
+    def deferred(self, name, now):
+        self.last_attempt = now
+        self.pending.move_to_end(name.casefold())
 
     def confirmed(self, name, now):
         key = name.casefold()
