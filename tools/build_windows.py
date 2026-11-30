@@ -122,7 +122,7 @@ def main():
                 with path.open("rb") as stream:
                     digest = hashlib.file_digest(stream, "sha256").hexdigest()
                 hashes.append(f"{digest}  {path.relative_to(package).as_posix()}")
-        (package / "SHA256SUMS.txt").write_text("\n".join(hashes) + "\n", encoding="ascii")
+        (package / "SHA256SUMS.txt").write_text("\n".join(hashes) + "\n", encoding="ascii", newline="\n")
         archive = stage / f"RFBuffer-{package_version}-windows-x64.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
             for path in sorted(package.rglob("*")):
@@ -133,7 +133,7 @@ def main():
         shutil.move(str(archive), destination / archive.name)
         with (destination / archive.name).open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        (destination / (archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+        (destination / (archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n", encoding="ascii", newline="\n")
     if args.github_output:
         with args.github_output.open("a", encoding="utf-8") as stream:
             stream.write(f"version={package_version}\ntag=v{package_version}\n")
