@@ -10,8 +10,10 @@ sys.path.insert(0, str(ROOT))
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 from rfbuffer.desktop import SettingsWindow
+from rfbuffer.buffs import BUFFS, BY_ID
+from rfbuffer.desktop_state import load_settings
 
 
 def main():
@@ -37,6 +39,19 @@ def main():
         assert window.save()
         saved = json.loads((Path(temporary) / "settings.json").read_text(encoding="utf-8"))
         assert (saved["hotbar_row"], saved["hotbar_slot"]) == (5, 10)
+        assert saved["binding_mode"] == "spellbook" and len(saved["buffs"]) == 6
+        window.buff_settings.words["accuracy"].setText("custom accuracy")
+        window.buff_settings.enabled["accuracy"].setChecked(False)
+        assert window.save()
+        configured = load_settings(Path(temporary) / "settings.json")
+        assert "accuracy" not in configured.requested_buffs("all")
+        assert not configured.requested_buffs("custom accuracy")
+        window.buff_settings.enabled["accuracy"].setChecked(True)
+        preset = window.buff_settings.findChildren(QPushButton, "presetButton")[[b.id for b in BUFFS].index("accuracy")]
+        QTest.mouseClick(preset, Qt.LeftButton)
+        assert window.buff_settings.words["accuracy"].text() == ", ".join(BY_ID["accuracy"].keywords)
+        assert window.save()
+        assert load_settings(Path(temporary) / "settings.json").requested_buffs("баф accuracy") == ("accuracy",)
         interval = window.interval
         assert not interval.minus.isEnabled()
         QTest.mouseClick(interval.plus, Qt.LeftButton)

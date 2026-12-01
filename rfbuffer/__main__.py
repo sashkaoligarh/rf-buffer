@@ -1,4 +1,4 @@
-"""Monitor JASTIP requests; opt in to background Speed attempts with --cast."""
+"""Monitor the selected caster's requests; enable background buffs with --cast."""
 
 import argparse
 import json
@@ -11,6 +11,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from .policy import Queue, Settings
+from .buffs import BY_ID
 from .action import Executor
 from .source import SnapshotChanged, Source, SpeechCursor
 from .windows import MonitorLock, StopEvent
@@ -32,6 +33,10 @@ def describe(sample, settings):
     return {
         "mode": "monitor_only",
         "casting_enabled": False,
+        "binding_mode": settings.binding_mode,
+        "available_buffs": {key: {"name": BY_ID[key].name, "range_hint": value.range_hint, "level": value.level}
+                            for key, value in (sample.skills or {}).items()},
+        "enabled_buffs": [rule.id for rule in settings.buffs if rule.enabled],
         "casting_blocker": "Monitor-only mode; start with --cast to enable attempts.",
         "identity": sample.identity,
         "nearby_players": len(sample.observations),
@@ -39,7 +44,8 @@ def describe(sample, settings):
         "skill_name": sample.skill_name,
         "range_hint": sample.range_hint,
         "range_verified_for_slot": False,
-        "range_hint_source": "configured_slot_definition" if sample.hotbar else None,
+        "range_hint_source": "spellbook_definitions" if sample.skills is not None else (
+            "configured_slot_definition" if sample.hotbar else None),
         "configured_slot": {
             "row": settings.hotbar_row,
             "slot": settings.hotbar_slot,
@@ -88,7 +94,7 @@ def main(argv=None):
     )
     parser.add_argument("--output", type=Path, default=ROOT / "out")
     parser.add_argument("--run-id", default=None, help=argparse.SUPPRESS)
-    parser.add_argument("--cast", action="store_true", help="Enable background Speed attempts for new requests")
+    parser.add_argument("--cast", action="store_true", help="Enable background buff attempts for new requests")
     parser.add_argument("--stop", action="store_true", help="Stop the existing buffer/monitor for this character")
     args = parser.parse_args(argv)
     if args.seconds < 0 or args.seconds != args.seconds or args.seconds == float("inf"):
@@ -131,9 +137,12 @@ def monitor(args, settings, control=None):
     for handler in handlers:
         handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%H:%M:%S"))
         logger.addHandler(handler)
-    source = Source(settings.character, settings.hotbar_row, settings.hotbar_slot)
+    source = (Source(settings.character, settings.hotbar_row, settings.hotbar_slot, settings.binding_mode)
+              if settings.binding_mode == "spellbook" else Source(settings.character, settings.hotbar_row, settings.hotbar_slot))
     cursor, queue = SpeechCursor(), Queue(settings)
     executor = Executor(source, settings.repeat_interval, settings.cast_interval) if getattr(args, "cast", False) else None
+    if executor:
+        executor.warmup()
     status_error = None
 
     def publish_status(data):
@@ -156,8 +165,10 @@ def monitor(args, settings, control=None):
         enabled = executor is not None and executor.enabled
         return {
             "casting_enabled": enabled,
+            "executor_ready": executor.ready if executor else False,
             "casting_blocker": None if enabled else (
-                "Executor stopped after a fault; restart required." if executor
+                ((executor.last_result or {}).get("executor_stop_reason")
+                 or "Executor stopped after a fault; restart required.") if executor
                 else "Monitor-only mode; start with --cast to enable attempts."
             ),
             "confirmation_mode": "unavailable",
@@ -179,6 +190,8 @@ def monitor(args, settings, control=None):
             if control and control.is_set():
                 logger.info("Получена команда остановки.")
                 break
+            if executor:
+                executor.poll()
             try:
                 sample = source.read()
             except SnapshotChanged as error:
@@ -232,17 +245,21 @@ def monitor(args, settings, control=None):
                     )
             players = [o.player for o in sample.observations]
             candidates = queue.candidates(
-                sample.when, players, sample.origin, sample.range_hint
+                sample.when, players, sample.origin,
+                {key: skill.range_hint for key, skill in (sample.skills or {}).items() if skill.level > 0}
+                if settings.binding_mode == "spellbook" else sample.range_hint
             )
             decisions = []
             active_keys = set()
             for request, status, player, distance in candidates:
-                key = request.author.casefold()
+                key = request.key
                 active_keys.add(key)
                 # Eligibility here is a diagnostic comparison against the range hint.
                 if status == "eligible":
                     if not executor or not executor.enabled:
                         status = "in_range_hint_cast_disabled"
+                    elif not executor.ready:
+                        status = "loader_starting"
                     elif sample.when - queue.last_attempt < settings.cast_interval:
                         status = "waiting_cast_interval"
                     elif control and control.is_set():
@@ -251,25 +268,32 @@ def monitor(args, settings, control=None):
                         # All preparation is read-only; the DLL revalidates the
                         # target and slot again in JASTIP's window thread.
                         action_started = time.monotonic()
-                        outcome = executor.attempt(request.author)
+                        outcome = (executor.attempt(request.author) if request.buff_id == "speed"
+                                   else executor.attempt(request.author, request.buff_id))
                         now = time.monotonic()
                         cursor.account_for_action(now - action_started)
                         if outcome["result"] == "already_buffed":
-                            queue.consume(request.author)
+                            queue.consume(key)
                         elif (outcome["result"] == "invoked_unconfirmed"
                               and outcome.get("invoked") is True and executor.enabled):
-                            queue.awaiting_effect(request.author, now, outcome.get("effect_baseline"))
+                            queue.awaiting_effect(key, now, outcome.get("effect_baseline"))
                         elif outcome.get("invoked") is False and executor.enabled:
-                            queue.deferred(request.author, now)
+                            queue.deferred(key, now)
                         else:
                             # Faulted/uncertain calls are consumed, never retried.
-                            queue.attempted(now, request.author)
+                            queue.attempted(now, key)
                         status = outcome["result"]
                         if status != "already_buffed":
-                            logger.info("Попытка: %s, %s; подтверждение баффа отсутствует.", request.author, status)
+                            logger.info("Попытка: %s [%s], %s; подтверждение баффа отсутствует.",
+                                        request.author, BY_ID[request.buff_id].name, status)
+                        if not executor.enabled:
+                            logger.warning("Исполнитель остановлен: %s", outcome.get(
+                                "executor_stop_reason", outcome.get("error", "Неопределённый результат вызова")))
                 decisions.append(
                     {
                         "name": request.author,
+                        "buff_id": request.buff_id,
+                        "skill": BY_ID[request.buff_id].name,
                         "status": status,
                         "retry_after_seconds": round(queue.repeat_remaining(key, sample.when), 2)
                         if status in ("waiting_repeat_interval", "waiting_effect") else None,
@@ -281,8 +305,9 @@ def monitor(args, settings, control=None):
                 )
                 if seen_status.get(key) != status:
                     logger.info(
-                        "%s: %s%s",
+                        "%s [%s]: %s%s",
                         request.author,
+                        BY_ID[request.buff_id].name,
                         status,
                         f" ({distance:.1f} ед.)" if distance is not None else "",
                     )
@@ -303,6 +328,8 @@ def monitor(args, settings, control=None):
         logger.info("Монитор остановлен.")
     finally:
         source.close()
+        if executor:
+            executor.close()
         try:
             if not args.once:
                 publish_status({**report, **execution_status(), "mode": "stopped", "casting_enabled": False})

@@ -1,4 +1,4 @@
-"""Prepare, inspect, or invoke ONE experimental Speed action; never a loop."""
+"""Prepare, inspect, or invoke ONE supported buff action; never a loop."""
 import argparse
 import json
 from pathlib import Path
@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from rfbuffer.action import dispatch, prepare
 from rfbuffer.source import Source
+from rfbuffer.buffs import BY_ID
 
 
 def main():
@@ -16,13 +17,15 @@ def main():
     parser.add_argument("--character", default="JASTIP")
     parser.add_argument("--row", type=int, default=1)
     parser.add_argument("--slot", type=int, default=5)
+    parser.add_argument("--buff", choices=tuple(BY_ID), default="speed")
+    parser.add_argument("--spellbook", action="store_true", help="Resolve the owned ability without a hotbar binding")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--inspect", action="store_true", help="Load the separate action DLL but do not invoke the game method")
     modes.add_argument("--cast-once", action="store_true", help="Load action DLL and invoke one request; does NOT confirm a buff")
     args = parser.parse_args()
-    source = Source(args.character, args.row, args.slot)
+    source = Source(args.character, args.row, args.slot, "spellbook" if args.spellbook else "hotbar")
     try:
-        request, report = prepare(source, args.target)
+        request, report = prepare(source, args.target, args.buff)
         report["mode"] = "plan_only"
         if args.inspect or args.cast_once:
             result = dispatch(source.window, request, execute=args.cast_once)

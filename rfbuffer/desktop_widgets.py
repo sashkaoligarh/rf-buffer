@@ -30,6 +30,11 @@ QLabel#stateDot[tone="warning"] { color: #e5bd76; }
 QFrame#statusCard { background: #15232c; border: 1px solid #2a3b49; border-radius: 10px; }
 QFrame#settingsCard { background: #141e28; border: 1px solid #283745; border-radius: 10px; }
 QFrame#activityCard { background: #141e28; border: 1px solid #283745; border-radius: 10px; }
+QScrollArea { background: transparent; border: none; }
+QWidget#buffForm, QWidget#buffViewport { background: #141e28; }
+QCheckBox { background: transparent; spacing: 7px; }
+QCheckBox:disabled { color: #8fa2b4; }
+QPushButton#presetButton { padding: 0 4px; font-size: 12px; }
 QLabel#tag { background: #1c2c38; color: #9fb5c7; border-radius: 5px; padding: 5px 9px; font-size: 12px; }
 QLineEdit, QComboBox { background: #101923; border: 1px solid #354858; border-radius: 7px;
     padding: 0 12px; selection-background-color: #287b69; selection-color: #ffffff; }
@@ -295,7 +300,7 @@ class TitleBar(QWidget):
         logo.setPixmap(window.windowIcon().pixmap(QSize(28, 28)))
         brand = QLabel("RFBuffer")
         brand.setObjectName("brand")
-        caption = QLabel("Ускорение в фоне")
+        caption = QLabel("Баффы в фоне")
         caption.setObjectName("brandCaption")
         for label in (logo, brand, caption):
             label.setAttribute(Qt.WA_TransparentForMouseEvents)

@@ -12,7 +12,8 @@ from rfbuffer.source import Observation, Snapshot, SnapshotChanged
 
 
 class MonitorTests(unittest.TestCase):
-    def run_sequence(self, samples, outcomes=None, durations=None):
+    def run_sequence(self, samples, outcomes=None, durations=None, config=None):
+        config = config or Settings()
         clock = [0.0]
         samples = iter(samples)
         outcomes = iter(outcomes or [])
@@ -20,7 +21,7 @@ class MonitorTests(unittest.TestCase):
         calls = []
         reports = []
         source = Mock()
-        executor = Mock(enabled=True, last_result=None)
+        executor = Mock(enabled=True, last_result=None, ready=True)
 
         def read():
             try:
@@ -33,8 +34,8 @@ class MonitorTests(unittest.TestCase):
             clock[0] = sample.when
             return sample
 
-        def attempt(name):
-            calls.append((clock[0], name))
+        def attempt(name, buff_id="speed"):
+            calls.append((clock[0], name, buff_id) if config.binding_mode == "spellbook" else (clock[0], name))
             clock[0] += next(durations, 0)
             result = next(outcomes, {"result": "invoked_unconfirmed", "invoked": True,
                                      "cast_confirmed": False})
@@ -53,7 +54,7 @@ class MonitorTests(unittest.TestCase):
                   patch("rfbuffer.__main__.time.sleep"),
                   patch("rfbuffer.__main__.write_status", side_effect=lambda path, report: reports.append(report)),
                   patch("rfbuffer.__main__.sys.stdout")):
-                self.assertEqual(monitor(args, Settings()), 0)
+                self.assertEqual(monitor(args, config), 0)
         source.close.assert_called_once()
         return calls, reports
 
@@ -79,6 +80,26 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(calls, [(2, "First"), (3, "Second"), (4, "Second")])
         self.assertFalse(reports[-1]["pending"])
         self.assertFalse(reports[-1]["last_action"]["cast_confirmed"])
+
+    def test_full_sets_interleave_recipients_skip_unlearned_and_finish_each_buff(self):
+        from rfbuffer.buffs import BUFFS, preset_rules
+        from rfbuffer.spellbook import LearnedBuff
+        skills = {b.id: LearnedBuff(b.id, 0x50000, 0x60000, 0x70000,
+                                    120 if b.kind == 2 else 165,
+                                    0 if b.id in ("accuracy", "efficiency") else 1) for b in BUFFS}
+        samples = []
+        for when in range(1, 12):
+            sample = self.sample(when, 1 if when == 1 else 2, 1 if when == 1 else 2)
+            observations = tuple(replace(o, message=replace(o.message, body="all"),
+                                         player=replace(o.player, buffs={b.id: (when >= 10, ()) for b in BUFFS}))
+                                 for o in sample.observations)
+            samples.append(replace(sample, hotbar=None, skills=skills, observations=observations))
+        calls, reports = self.run_sequence(samples, config=Settings(binding_mode="spellbook", buffs=preset_rules()))
+        self.assertEqual(calls, [(2 + i * 2 + j, name, buff) for i, buff in enumerate(
+            ("speed", "power", "vision", "dark_shield")) for j, name in enumerate(("First", "Second"))])
+        self.assertFalse(reports[-1]["pending"])
+        self.assertTrue(any(p["status"] == "skill_unavailable" for report in reports for p in report.get("pending", [])))
+        self.assertTrue(any(p["buff_id"] == "dark_shield" for report in reports for p in report.get("pending", [])))
 
     def test_foreign_stale_positive_waits_for_refresh_and_does_not_block_new_request(self):
         samples = []
@@ -164,6 +185,41 @@ class MonitorTests(unittest.TestCase):
         ], outcomes=[{"result": "busy", "invoked": False, "cast_confirmed": False}])
         self.assertEqual(calls, [(2, "First"), (4, "First")])
 
+    def test_live_cooldown_refusals_do_not_spend_invocation_budget(self):
+        samples = [self.sample(1)] + [self.sample(t, first_tick=2) for t in range(2, 9)]
+        samples += [self.sample(9, first_tick=2, first_buff=True), self.sample(10, first_tick=2)]
+        calls, reports = self.run_sequence(samples, outcomes=[
+            {"result": "client_cooldown", "invoked": False, "cast_confirmed": False}] * 6 + [
+            {"result": "invoked_unconfirmed", "invoked": True, "cast_confirmed": False}])
+        self.assertEqual(calls, [(t, "First") for t in range(2, 9)])
+        self.assertFalse(reports[-1]["pending"])
+        self.assertTrue(reports[-2]["casting_enabled"])
+        self.assertFalse(any(p["status"] == "attempts_exhausted" for r in reports for p in r.get("pending", [])))
+        self.assertTrue(any(p["status"] == "effect_observed" for r in reports for p in r.get("pending", [])))
+
+    def test_expired_command_without_invocation_keeps_request_for_fresh_preflight(self):
+        calls, reports = self.run_sequence([
+            self.sample(1), self.sample(2, first_tick=2), self.sample(8, first_tick=2),
+            self.sample(8.5, first_tick=2), self.sample(9, first_tick=2),
+            self.sample(9.5, first_tick=2, first_buff=True), self.sample(10, first_tick=2),
+        ], durations=[6], outcomes=[
+            {"result": "expired", "invoked": False, "foreground_unchanged": False,
+             "cast_confirmed": False},
+            {"result": "invoked_unconfirmed", "invoked": True, "cast_confirmed": False},
+        ])
+        self.assertEqual(calls, [(2, "First"), (9, "First")])
+        self.assertTrue(reports[-2]["casting_enabled"])
+        self.assertFalse(reports[-1]["pending"])
+
+    def test_loader_startup_keeps_polling_and_does_not_spend_cast_attempts(self):
+        calls, reports = self.run_sequence([
+            self.sample(1), *[self.sample(t, first_tick=2) for t in range(2, 7)],
+            self.sample(6.5, first_tick=2, first_buff=True), self.sample(7, first_tick=2),
+        ], outcomes=[{"result": "loader_starting", "invoked": False, "cast_confirmed": False}] * 4 + [
+            {"result": "invoked_unconfirmed", "invoked": True, "cast_confirmed": False}])
+        self.assertEqual(calls, [(t, "First") for t in range(2, 7)])
+        self.assertFalse(reports[-1]["pending"])
+
     def test_uncertain_call_is_never_retried_and_blocks_other_calls(self):
         calls, reports = self.run_sequence([self.sample(1)] + [
             self.sample(t, 2, 2) for t in range(2, 6)], outcomes=[
@@ -181,7 +237,7 @@ class MonitorTests(unittest.TestCase):
                     165, "Ускорение") for when, tick in ((1, 1), (2, 2), (3, 2), (4, 2))]
                 source = Mock()
                 source.read.side_effect = samples
-                executor = Mock(enabled=True)
+                executor = Mock(enabled=True, ready=True)
                 executor.last_result = {"result": "invoked_unconfirmed", "invoked": True, "cast_confirmed": False}
                 executor.attempt.return_value = executor.last_result
                 writes = 0
@@ -232,7 +288,7 @@ class MonitorTests(unittest.TestCase):
             165, "Ускорение") for when, tick in ((1, 1), (2, 2), (2.2, 3))]
         source = Mock()
         source.read.side_effect = samples
-        executor = Mock(enabled=True)
+        executor = Mock(enabled=True, ready=True)
         executor.last_result = {"result": "invoked_unconfirmed", "invoked": True, "cast_confirmed": False}
         executor.attempt.return_value = executor.last_result
         with tempfile.TemporaryDirectory() as directory:
@@ -256,7 +312,7 @@ class MonitorTests(unittest.TestCase):
             165, "Ускорение") for when, tick in ((1, 1), (1.2, 2), (2, 2), (3, 2))]
         source = Mock()
         source.read.side_effect = samples
-        executor = Mock(enabled=True)
+        executor = Mock(enabled=True, ready=True)
         executor.last_result = {"result": "already_buffed", "invoked": False, "cast_confirmed": False}
         executor.attempt.return_value = executor.last_result
         with tempfile.TemporaryDirectory() as directory:

@@ -30,7 +30,10 @@ def load_settings(path):
 
 
 REASONS = {
-    "already_buffed": "Ускорение уже есть",
+    "loader_starting": "Подготавливается фоновый исполнитель",
+    "loader_unavailable": "Не удалось запустить фоновый исполнитель",
+    "skill_unavailable": "Умение не изучено или недоступно у баффера",
+    "already_buffed": "Бафф уже есть",
     "buff_state_unknown": "Не удалось проверить эффекты",
     "target_state_unavailable": "Клиент получателя временно недоступен",
     "out_of_range": "Цель слишком далеко",
@@ -42,15 +45,16 @@ REASONS = {
     "range_unverified": "Дальность умения не проверена",
     "waiting_repeat_interval": "Ожидает заданную паузу",
     "waiting_cast_interval": "Ожидает откат",
-    "waiting_effect": "Ожидает появления Ускорения",
-    "effect_observed": "Ускорение найдено на цели",
-    "attempts_exhausted": "Ускорение не обнаружено после трёх попыток; нужна новая просьба",
+    "waiting_effect": "Ожидает появления эффекта",
+    "effect_observed": "Эффект найден на цели",
+    "attempts_exhausted": "Эффект не обнаружен после трёх попыток; нужна новая просьба",
     "expired": "Истёк срок заявки; нужна новая просьба",
     "invoked_unconfirmed": "Вызов выполнен, результат сервером не подтверждён",
     "preflight_rejected": "Условия действия не выполнены",
     "transport_uncertain": "Результат вызова неизвестен; нужен перезапуск",
-    "wrong_skill": "В выбранной ячейке должно быть Ускорение; выберите её строку в игре",
+    "wrong_skill": "Умение изменилось или недоступно; проверьте выбранный способ привязки",
     "busy": "Персонаж занят",
+    "client_cooldown": "Ожидает окончания отката в игре",
     "eligible": "Готов к попытке",
     "attempt_rate_limited": "Ожидает откат",
 }
@@ -77,9 +81,16 @@ def health(report, alive, character, now=None):
         return "Завершается", "Ожидаем завершение процесса."
     slot = report.get("configured_slot") or {}
     row, button = slot.get("row", 1), slot.get("slot", 5)
-    if slot.get("selected_row") != row or not slot.get("is_speed"):
+    if report.get("binding_mode") == "spellbook":
+        available = report.get("available_buffs") or {}
+        enabled = report.get("enabled_buffs") or []
+        if not any((available.get(key) or {}).get("level", 0) > 0 for key in enabled):
+            return "Нет доступных баффов", "Включённые умения не изучены или не найдены у выбранного персонажа."
+    elif slot.get("selected_row") != row or not slot.get("is_speed"):
         return "Проверьте панель", f"Ускорение: строка {row}, ячейка {button}. В игре должна быть выбрана строка {row}."
     if mode == "buffer" and report.get("casting_enabled"):
+        if report.get("executor_ready") is False:
+            return "Подготовка исполнителя", "Просьбы собираются в очередь. Ожидаем запуск фонового обработчика."
         return "Работает в фоне", "Обрабатывает новые просьбы. После смерти или снятия баффа попросите снова."
     return "Только наблюдение", "Игровые действия выключены."
 

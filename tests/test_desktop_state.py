@@ -13,6 +13,18 @@ from types import SimpleNamespace
 
 
 class DesktopStateTests(unittest.TestCase):
+    def test_spellbook_health_requires_enabled_learned_ability_not_hotbar(self):
+        report = {"character": "Buffer", "updated_at": datetime.now(UTC).isoformat(),
+                  "mode": "buffer", "casting_enabled": True, "binding_mode": "spellbook",
+                  "enabled_buffs": ["accuracy"], "available_buffs": {
+                      "speed": {"level": 7}, "accuracy": {"level": 0}}}
+        self.assertEqual(health(report, True, "Buffer")[0], "Нет доступных баффов")
+        report["available_buffs"]["accuracy"]["level"] = 1
+        report["executor_ready"] = False
+        self.assertEqual(health(report, True, "Buffer")[0], "Подготовка исполнителя")
+        report["executor_ready"] = True
+        self.assertEqual(health(report, True, "Buffer")[0], "Работает в фоне")
+
     def test_old_key_label_migrates_and_nondefault_binding_persists(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "settings.json"
@@ -29,6 +41,9 @@ class DesktopStateTests(unittest.TestCase):
                   "mode": "buffer", "casting_enabled": True,
                   "configured_slot": {"row": 3, "slot": 8, "selected_row": 3, "is_speed": True}}
         self.assertEqual(health(report, True, "Buffer")[0], "Работает в фоне")
+        report["executor_ready"] = False
+        self.assertEqual(health(report, True, "Buffer")[0], "Подготовка исполнителя")
+        report["executor_ready"] = True
         report["configured_slot"]["selected_row"] = 1
         title, detail = health(report, True, "Buffer")
         self.assertEqual(title, "Проверьте панель")

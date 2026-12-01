@@ -2,7 +2,8 @@
 
 import math
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from .buffs import BuffRule, ALL_KEYWORDS, request_key, whole_phrase
 
 
 def validate_hotbar_binding(row, slot):
@@ -24,6 +25,9 @@ class Settings:
     cast_interval: float = 1.0
     poll_interval: float = 0.2
     max_queue: int = 64
+    binding_mode: str = "hotbar"
+    buffs: tuple[BuffRule, ...] | None = None
+    all_keywords: tuple[str, ...] = ALL_KEYWORDS
 
     def __post_init__(self):
         for name in ("character",):
@@ -64,6 +68,19 @@ class Settings:
         if type(self.max_queue) is not int or not 1 <= self.max_queue <= 256:
             raise ValueError("Invalid max_queue")
         validate_hotbar_binding(self.hotbar_row, self.hotbar_slot)
+        if self.binding_mode not in ("hotbar", "spellbook"):
+            raise ValueError("Неизвестный способ выбора умения")
+        rules = (BuffRule("speed", keywords=self.keywords),) if self.buffs is None else tuple(
+            r if isinstance(r, BuffRule) else BuffRule(**r) for r in self.buffs)
+        if not rules or len({r.id for r in rules}) != len(rules) or not any(r.enabled for r in rules):
+            raise ValueError("Включите хотя бы один бафф; повторяющиеся строки недопустимы")
+        if self.binding_mode == "hotbar" and any(r.enabled and r.id != "speed" for r in rules):
+            raise ValueError("Для нескольких баффов выберите список умений")
+        object.__setattr__(self, "buffs", rules)
+        if (isinstance(self.all_keywords, str) or any(not isinstance(w, str) or not w.strip()
+                                                    for w in self.all_keywords)):
+            raise ValueError("Некорректные слова для полного набора")
+        object.__setattr__(self, "all_keywords", tuple(self.all_keywords))
 
     @classmethod
     def from_mapping(cls, data):
@@ -71,11 +88,25 @@ class Settings:
         # v1.0 stored a key label although no key was ever sent. Row/slot are
         # the authoritative binding; retain compatibility with those settings.
         values.pop("hotkey", None)
+        # An early local multi-buff preview included Rage. The verified game
+        # applies it only to the caster; it is outside the recipient buff set.
+        if values.get("buffs") is not None:
+            values["buffs"] = [rule for rule in values["buffs"]
+                              if (rule.id if isinstance(rule, BuffRule) else rule.get("id")) != "rage"]
         return cls(**values)
 
     def requested(self, body):
+        return bool(self.requested_buffs(body))
+
+    def requested_buffs(self, body):
         folded = body.casefold()
-        return any(word.casefold() in folded for word in self.keywords)
+        enabled = tuple(r for r in self.buffs if r.enabled)
+        specific = tuple(r.id for r in enabled if any(w.casefold() in folded for w in r.keywords))
+        # "баф вв" asks for Speed. A bare full-set command asks for all enabled
+        # buffs, and must be a whole word/phrase ("small" is not "all").
+        if specific:
+            return specific
+        return tuple(r.id for r in enabled) if any(whole_phrase(body, w) for w in self.all_keywords) else ()
 
 
 @dataclass(frozen=True)
@@ -98,6 +129,13 @@ class Player:
     buff_pid: int = 0
     buff_avatar: int = 0
     buff_revision: tuple | None = None
+    buffs: dict | None = None
+
+    def for_buff(self, buff_id):
+        if self.buffs is None and buff_id == "speed":
+            return self
+        present, revision = (self.buffs or {}).get(buff_id, (None, None))
+        return replace(self, speed_buff=present, buff_revision=revision)
 
     def distance(self, origin):
         values = (*self.xyz, *origin)
@@ -111,6 +149,11 @@ class Request:
     author: str
     received_at: float
     message_key: tuple
+    buff_id: str = "speed"
+
+    @property
+    def key(self):
+        return request_key(self.author, self.buff_id)
 
 
 class Queue:
@@ -124,6 +167,7 @@ class Queue:
         self.last_submitted = {}
         self.attempts = {}
         self.turns = {}
+        self.recipient_turns = {}
         self.effect_baselines = {}
         self.consumed = OrderedDict()
         self.last_attempt = -math.inf
@@ -135,30 +179,36 @@ class Queue:
         self.last_submitted.clear()
         self.attempts.clear()
         self.turns.clear()
+        self.recipient_turns.clear()
         self.effect_baselines.clear()
         self.consumed.clear()
         self.last_attempt = -math.inf
 
     def add(self, message, now):
         s = self.settings
-        name = message.author.casefold()
-        if (
-            message.channel not in ("local", "whisper_in")
-            or name == s.character.casefold()
-        ):
+        if message.channel not in ("local", "whisper_in") or message.author.casefold() == s.character.casefold():
             return "ignored_channel_or_self"
-        if not s.requested(message.body):
+        requested = s.requested_buffs(message.body)
+        if not requested:
             return "no_keyword"
-        if name in self.pending and now - self.pending[name].received_at >= s.request_ttl:
-            self.consume(name)
-        if self.consumed.get(name) == message.key:
-            return "already_processed"
-        if name in self.pending:
-            return "already_queued"
-        if len(self.pending) >= s.max_queue:
+        fresh, existing = [], False
+        for buff_id in requested:
+            key = request_key(message.author, buff_id)
+            if key in self.pending and now - self.pending[key].received_at >= s.request_ttl:
+                self.consume(key)
+            if self.consumed.get(key) == message.key:
+                continue
+            elif key in self.pending:
+                existing = True
+            else:
+                fresh.append((key, buff_id))
+        if len(self.pending) + len(fresh) > s.max_queue:
             return "queue_full"
-        self.pending[name] = Request(message.author, now, message.key)
-        return "queued_waiting_repeat" if self.repeat_remaining(name, now) else "queued"
+        if not fresh:
+            return "already_queued" if existing else "already_processed"
+        for key, buff_id in fresh:
+            self.pending[key] = Request(message.author, now, message.key, buff_id)
+        return "queued_waiting_repeat" if any(self.repeat_remaining(k, now) for k, _ in fresh) else "queued"
 
     def repeat_remaining(self, name, now):
         key = name.casefold()
@@ -184,7 +234,7 @@ class Queue:
             return "not_visible", None, None
         if len(matches) != 1:
             return "ambiguous_name", None, None
-        player = matches[0]
+        player = matches[0].for_buff(request.buff_id)
         if player.guild.casefold() not in {v.casefold() for v in self.settings.guilds}:
             return "wrong_guild", player, None
         distance = player.distance(origin)
@@ -192,7 +242,7 @@ class Queue:
             return "already_buffed", player, distance
         if player.speed_buff is None:
             return "buff_state_unknown", player, distance
-        baseline = self.effect_baselines.get(request.author.casefold())
+        baseline = self.effect_baselines.get(request.key)
         if (player.speed_buff is True and baseline
                 and baseline["source"] == player.buff_source == "jastip_view"
                 and baseline["actor_id"] == player.actor_id
@@ -201,6 +251,10 @@ class Queue:
                      or (baseline["revision"] is not None and player.buff_revision is not None
                          and tuple(baseline["revision"]) != player.buff_revision))):
             return "effect_observed", player, distance
+        if isinstance(radius, dict):
+            radius = radius.get(request.buff_id)
+            if radius is None:
+                return "skill_unavailable", player, distance
         if radius is None or not math.isfinite(radius) or radius <= 0:
             return "range_unverified", player, distance
         if not math.isfinite(distance) or distance > radius:
@@ -212,7 +266,8 @@ class Queue:
         # Give every eligible recipient a first turn before retries. Stable
         # ordering within a round preserves arrivals and prevents chat spam
         # from moving an existing request ahead of other recipients.
-        for key, request in sorted(self.pending.items(), key=lambda item: self.turns.get(item[0], 0)):
+        for key, request in sorted(self.pending.items(), key=lambda item: (
+                self.turns.get(item[0], 0), self.recipient_turns.get(item[1].author.casefold(), 0))):
             if now - request.received_at >= self.settings.request_ttl:
                 self.consume(key)
                 result.append((request, "expired", None, None))
@@ -227,7 +282,7 @@ class Queue:
                 status = "effect_observed"
             result.append((request, status, player, distance))
             if status in ("already_buffed", "effect_observed", "attempts_exhausted",
-                          "wrong_guild", "ambiguous_name"):
+                          "wrong_guild", "ambiguous_name", "skill_unavailable"):
                 self.consume(key)
         # Keep the confirmation cache bounded during long-running sessions.
         self.last_confirmed = {
@@ -239,6 +294,8 @@ class Queue:
             n: t for n, t in self.last_submitted.items()
             if now - t < self.settings.repeat_interval
         }
+        active = {request.author.casefold() for request in self.pending.values()}
+        self.recipient_turns = {name: turns for name, turns in self.recipient_turns.items() if name in active}
         return result
 
     def attempted(self, now, name=None):
@@ -258,6 +315,8 @@ class Queue:
         Transport-uncertain or faulted calls must never enter this path.
         """
         key = name.casefold()
+        author = self.pending[key].author.casefold()
+        self.recipient_turns[author] = self.recipient_turns.get(author, 0) + 1
         self.last_attempt = now
         self.last_submitted[key] = now
         self.attempts[key] = self.attempts.get(key, 0) + 1
@@ -269,6 +328,8 @@ class Queue:
     def deferred(self, name, now):
         self.last_attempt = now
         key = name.casefold()
+        author = self.pending[key].author.casefold()
+        self.recipient_turns[author] = self.recipient_turns.get(author, 0) + 1
         self.turns[key] = self.turns.get(key, 0) + 1
         self.pending.move_to_end(key)
 

@@ -5,7 +5,8 @@ import time
 
 from .client import AVATAR_POINTER, ClientReader, read_state, u32, verify_build
 from .effect_layout import SIGNATURES
-from .effects import read_speed_buff
+from .effects import read_speed_buff, read_buff_observations
+from .buffs import BY_ID
 from .windows import game_windows, window_process_id
 
 
@@ -46,7 +47,7 @@ class TargetEffects:
                 if reader:
                     reader.close()
 
-    def enrich(self, sample):
+    def enrich(self, sample, multiple_buffs=False):
         try:
             self.refresh(sample.identity[0])
         except (OSError, ValueError, RuntimeError):
@@ -70,6 +71,7 @@ class TargetEffects:
             matches = by_name.get(player.name.casefold(), [])
             if matches and player.guild.casefold() in ("espada", "espadaa"):
                 present, pid, avatar = None, 0, 0
+                buffs = {key: (None, None) for key in BY_ID} if multiple_buffs else None
                 if len(matches) == 1:
                     reader, state = matches[0]
                     try:
@@ -78,7 +80,11 @@ class TargetEffects:
                         avatar = state.identity[1]
                         if u32(reader, avatar + 8) != player.actor_id:
                             raise ValueError("Recipient actor identity changed")
-                        present = read_speed_buff(reader, avatar)
+                        if multiple_buffs:
+                            buffs = read_buff_observations(reader, avatar, revision=False)
+                            present = buffs["speed"][0]
+                        else:
+                            present = read_speed_buff(reader, avatar)
                         after = read_state(reader)
                         if (after.identity != state.identity
                                 or after.location != state.location
@@ -88,8 +94,9 @@ class TargetEffects:
                         pid = reader.pid
                     except (OSError, ValueError, RuntimeError):
                         present, pid, avatar = None, 0, 0
+                        buffs = {key: (None, None) for key in BY_ID} if multiple_buffs else None
                 player = replace(player, speed_buff=present, buff_source="target_client",
-                                 buff_pid=pid, buff_avatar=avatar, buff_revision=None)
+                                 buff_pid=pid, buff_avatar=avatar, buff_revision=None, buffs=buffs)
                 observation = replace(observation, player=player)
             observations.append(observation)
         return replace(sample, observations=tuple(observations))

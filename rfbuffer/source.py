@@ -11,7 +11,8 @@ from dataclasses import dataclass
 
 from .client import AVATAR_POINTER, ClientReader, read_state, u32, verify_build
 from .policy import Message, Player, validate_hotbar_binding
-from .effects import read_speed_observation
+from .effects import read_speed_observation, read_buff_observations
+from .spellbook import read_spellbook, SIGNATURES as SPELLBOOK_SIGNATURES
 from .effect_layout import SIGNATURES as EFFECT_SIGNATURES, OBSERVATION_SIGNATURES
 from .target_effects import TargetEffects
 from .windows import game_windows, window_process_id
@@ -71,6 +72,7 @@ class Snapshot:
     skill_name: str | None
     skipped_players: int = 0
     hotbar: "HotbarSlot | None" = None
+    skills: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -158,7 +160,7 @@ def read_hotbar_slot(reader, hotbar_row=1, hotbar_slot=5):
                   "speed" if speed else "other_ability")
 
 
-def read_player(reader, actor):
+def read_player(reader, actor, multiple_buffs=False):
     pointer(actor)
     header = reader.read(actor, 0x60)
     if struct.unpack_from("<I", header)[0] != 0xA41FD4:
@@ -184,16 +186,21 @@ def read_player(reader, actor):
         raise ValueError("Player or message changed during read")
     speed_buff = None
     buff_revision = None
+    buffs = None
     if guild.casefold() in ("espada", "espadaa"):
         try:
-            speed_buff, buff_revision = read_speed_observation(reader, actor)
+            if multiple_buffs:
+                buffs = read_buff_observations(reader, actor)
+                speed_buff, buff_revision = buffs["speed"]
+            else:
+                speed_buff, buff_revision = read_speed_observation(reader, actor)
         except (OSError, ValueError):
             # Keep the speech cursor intact; an unknown effect state blocks
             # gameplay until a consistent observation becomes available.
             pass
     if reader.read(actor, 0x30) != header[:0x30]:
         raise ValueError("Player changed during effect read")
-    player = Player(actor, actor_id, name, guild, xyz, speed_buff, buff_revision=buff_revision)
+    player = Player(actor, actor_id, name, guild, xyz, speed_buff, buff_revision=buff_revision, buffs=buffs)
     message = None
     if body and channel in (0, 7):
         message = Message(
@@ -225,7 +232,7 @@ def read_speed_hint(reader, avatar):
     return name, radius
 
 
-def read_snapshot(reader, hotbar_row=1, hotbar_slot=5):
+def read_snapshot(reader, hotbar_row=1, hotbar_slot=5, binding_mode="hotbar"):
     state = read_state(reader)
     avatar = state.identity[1]
     manager = pointer(u32(reader, ACTORS_POINTER))
@@ -244,10 +251,11 @@ def read_snapshot(reader, hotbar_row=1, hotbar_slot=5):
         if not actor or actor == avatar:
             continue
         try:
-            observations.append(read_player(reader, actor))
+            observations.append(read_player(reader, actor, True) if binding_mode == "spellbook" else read_player(reader, actor))
         except (OSError, ValueError, UnicodeError):
             skipped += 1
-    hotbar = read_hotbar_slot(reader, hotbar_row, hotbar_slot)
+    skills = read_spellbook(reader) if binding_mode == "spellbook" else None
+    hotbar = read_hotbar_slot(reader, hotbar_row, hotbar_slot) if skills is None else None
     if (
         u32(reader, AVATAR_POINTER) != avatar
         or u32(reader, ACTORS_POINTER) != manager
@@ -262,10 +270,11 @@ def read_snapshot(reader, hotbar_row=1, hotbar_slot=5):
         time.monotonic(),
         after.world_xyz,
         tuple(observations),
-        hotbar.range_hint,
-        hotbar.name,
+        hotbar.range_hint if hotbar else None,
+        hotbar.name if hotbar else None,
         skipped,
         hotbar,
+        skills,
     )
 
 
@@ -310,10 +319,13 @@ class SnapshotChanged(ValueError):
 
 
 class Source:
-    def __init__(self, character, hotbar_row=1, hotbar_slot=5):
+    def __init__(self, character, hotbar_row=1, hotbar_slot=5, binding_mode="hotbar"):
         validate_hotbar_binding(hotbar_row, hotbar_slot)
         self.character = character
         self.hotbar_row, self.hotbar_slot = hotbar_row, hotbar_slot
+        if binding_mode not in ("hotbar", "spellbook"):
+            raise ValueError("Invalid binding mode")
+        self.binding_mode = binding_mode
         self.reader = self.window = None
         self.target_effects = TargetEffects()
 
@@ -335,7 +347,8 @@ class Source:
                 if state.identity[2].casefold() != self.character.casefold():
                     reader.close()
                     continue
-                for address, expected_hex in SIGNATURES.items():
+                signatures = {**SIGNATURES, **(SPELLBOOK_SIGNATURES if self.binding_mode == "spellbook" else {})}
+                for address, expected_hex in signatures.items():
                     expected = bytes.fromhex(expected_hex)
                     if reader.read(address, len(expected)) != expected:
                         raise ValueError(f"Unverified buffer layout at {address:#x}")
@@ -362,12 +375,14 @@ class Source:
                 raise ValueError("Game window changed")
             for attempt in range(3):
                 try:
-                    result = read_snapshot(self.reader, self.hotbar_row, self.hotbar_slot)
+                    result = (read_snapshot(self.reader, self.hotbar_row, self.hotbar_slot, self.binding_mode)
+                              if self.binding_mode == "spellbook" else read_snapshot(self.reader, self.hotbar_row, self.hotbar_slot))
                     break
                 except ValueError as error:
                     if str(error) not in (
                         "World changed during read", "Character or map changed during read",
                         "Hotbar binding changed during read",
+                        "Spellbook changed during read",
                     ):
                         raise
                     if attempt == 2:
@@ -376,7 +391,8 @@ class Source:
             if result.identity[2].casefold() != self.character.casefold():
                 raise ValueError("Character changed")
             if getattr(result, "observations", ()):
-                result = self.target_effects.enrich(result)
+                result = (self.target_effects.enrich(result, multiple_buffs=True) if self.binding_mode == "spellbook"
+                          else self.target_effects.enrich(result))
             return result
         except SnapshotChanged:
             raise

@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, QThread, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout,
+    QApplication, QCheckBox, QFrame, QHBoxLayout, QScrollArea,
     QLabel, QLayout, QLineEdit, QPushButton, QTableWidgetItem,
     QVBoxLayout, QWidget, QHeaderView,
 )
@@ -21,6 +21,8 @@ from .desktop_widgets import (
     STYLE, ActivityTable, CharacterSelect, FramelessWindow, HotbarPicker, IconButton, NumberStepper, TitleBar,
 )
 from .policy import Settings
+from .buffs import ALL_KEYWORDS
+from .desktop_buffs import BuffSettings
 from .windows import MonitorLock, StopEvent, process_alive
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,10 +56,10 @@ class SettingsWindow(FramelessWindow):
         self.closing = False
         self.discovery = None
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setWindowTitle("RFBuffer — Ускорение")
+        self.setWindowTitle("RFBuffer — Баффы")
         self.setWindowIcon(QIcon(str(Path(__file__).parent / "assets/app.svg")))
-        self.resize(820, 820)
-        self.setMinimumSize(720, 780)
+        self.resize(940, 960)
+        self.setMinimumSize(820, 760)
         self.setStyleSheet(STYLE)
         self.shell = QFrame()
         self.shell.setMouseTracking(True)
@@ -121,6 +123,7 @@ class SettingsWindow(FramelessWindow):
         settings_head.addWidget(self.lock_hint)
         settings_layout.addLayout(settings_head)
         self.form_widget = QWidget()
+        self.form_widget.setObjectName("buffForm")
         form = QVBoxLayout(self.form_widget)
         form.setSizeConstraint(QLayout.SetMinimumSize)
         form.setContentsMargins(0, 0, 0, 0)
@@ -138,23 +141,34 @@ class SettingsWindow(FramelessWindow):
         row.addWidget(self.character, 1)
         row.addWidget(self.scan)
         form.addLayout(row)
-        self.keywords = QLineEdit(", ".join(Settings().keywords))
-        self.keywords.setFixedHeight(42)
-        self.keywords.setAccessibleName("Слова-просьбы через запятую")
-        self.keywords.setToolTip("Слова через запятую; регистр не важен")
+        self.book_mode = QCheckBox("Брать баффы из списка умений · панель не требуется")
+        self.book_mode.setChecked(True)
+        form.addWidget(self.book_mode)
+        self.buff_settings = BuffSettings()
+        self.keywords = self.buff_settings.words["speed"]
+        form.addWidget(self.buff_settings)
+        self.all_keywords = QLineEdit(", ".join(ALL_KEYWORDS))
+        self.all_keywords.setFixedHeight(36)
+        self.all_keywords.setAccessibleName("Слова для всего включённого набора")
+        self.all_keywords.setToolTip("Отдельные слова; «баф вв» запрашивает только Ускорение. Пустое поле выключает общую просьбу.")
         row = QHBoxLayout()
         row.setSpacing(8)
-        field = label("Слова в чате", "fieldLabel")
+        field = label("Весь набор", "fieldLabel")
         field.setFixedWidth(100)
         row.addWidget(field)
-        row.addWidget(self.keywords, 1)
+        row.addWidget(self.all_keywords, 1)
         form.addLayout(row)
         self.hotbar = HotbarPicker()
-        binding = QVBoxLayout()
+        self.binding_widget = QWidget()
+        binding = QVBoxLayout(self.binding_widget)
+        binding.setContentsMargins(0, 0, 0, 0)
         binding.setSpacing(6)
         binding.addWidget(label("Где стоит Ускорение · ячейки слева направо", "fieldLabel"))
         binding.addWidget(self.hotbar)
-        form.addLayout(binding)
+        form.addWidget(self.binding_widget)
+        self.binding_widget.setVisible(False)
+        self.book_mode.toggled.connect(lambda checked: self.binding_widget.setVisible(not checked))
+        self.book_mode.setToolTip("Выключите для прежнего режима: только Ускорение из выбранной ячейки панели.")
         self.interval = NumberStepper(1, 60, .1, 1, 1, "Пауза между попытками")
         self.ttl = NumberStepper(1, 120, 1, 0, 20, "Срок заявки")
         numbers = QHBoxLayout()
@@ -166,17 +180,24 @@ class SettingsWindow(FramelessWindow):
             column.addWidget(control)
             numbers.addLayout(column, 1)
         form.addLayout(numbers)
-        settings_layout.addWidget(self.form_widget)
+        form_scroll = QScrollArea()
+        form_scroll.viewport().setObjectName("buffViewport")
+        form_scroll.setWidgetResizable(True)
+        form_scroll.setFrameShape(QFrame.NoFrame)
+        form_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        form_scroll.setWidget(self.form_widget)
+        form_scroll.setMinimumHeight(260)
+        settings_layout.addWidget(form_scroll, 1)
         tags = QHBoxLayout()
         tags.setSpacing(8)
         tags.addWidget(label("Espada / Espadaa", "tag"))
-        tags.addWidget(label("Указанную строку нужно выбрать в игре"))
+        tags.addWidget(label("Общая просьба — весь включённый набор"))
         tags.addStretch()
         settings_layout.addLayout(tags)
         self.discovery_note = label("")
         self.discovery_note.setWordWrap(True)
         settings_layout.addWidget(self.discovery_note)
-        layout.addWidget(settings_card)
+        layout.addWidget(settings_card, 3)
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
@@ -228,7 +249,9 @@ class SettingsWindow(FramelessWindow):
         try:
             saved = load_settings(self.root / "settings.json")
             self.character.setEditText(saved.character)
-            self.keywords.setText(", ".join(saved.keywords))
+            self.buff_settings.load(saved.buffs)
+            self.book_mode.setChecked(saved.binding_mode == "spellbook")
+            self.all_keywords.setText(", ".join(saved.all_keywords))
             self.interval.setValue(max(saved.cast_interval, saved.repeat_interval))
             self.ttl.setValue(saved.request_ttl)
             self.hotbar.set_binding(saved.hotbar_row, saved.hotbar_slot)
@@ -247,6 +270,9 @@ class SettingsWindow(FramelessWindow):
         row, slot = self.hotbar.binding()
         return Settings(character=self.character.currentText().strip(),
                         hotbar_row=row, hotbar_slot=slot,
+                        binding_mode="spellbook" if self.book_mode.isChecked() else "hotbar",
+                        buffs=self.buff_settings.rules(spellbook=self.book_mode.isChecked()),
+                        all_keywords=tuple(x.strip() for x in self.all_keywords.text().split(",") if x.strip()),
                         keywords=tuple(x.strip() for x in self.keywords.text().split(",") if x.strip()),
                         repeat_interval=self.interval.value(), cast_interval=self.interval.value(),
                         request_ttl=self.ttl.value())
@@ -374,14 +400,19 @@ class SettingsWindow(FramelessWindow):
             self.form_widget.setEnabled(not busy and not self.closing)
             self.save_button.setEnabled(not busy and not self.closing)
             pending = report.get("pending", []) if alive else []
+            self.buff_settings.show_availability(report.get("available_buffs")
+                                                 if alive and report.get("binding_mode") == "spellbook" else None)
             last = report.get("last_action") if alive else None
             rows = list(pending)
             if last:
                 rows.append({"name": last.get("target", ""), "status": last.get("result", ""),
+                             "skill": last.get("skill", ""),
                              "error": last.get("error", ""), "distance_world_units": last.get("distance_world_units")})
             self.table.setRowCount(len(rows))
             for row, item in enumerate(rows):
                 result = REASONS.get(item.get("status"), item.get("status", ""))
+                if item.get("skill"):
+                    result = item["skill"] + " · " + result
                 if item.get("error"):
                     result += ": " + item["error"]
                 distance = item.get("distance_world_units")
@@ -454,13 +485,13 @@ def main(argv=None):
             assert window.save()
             assert load_settings(Path(temporary) / "settings.json").character == "TestBuffer"
             assert all((action_directory() / name).is_file() for name in ("RFBufferAction32.exe", "RFBufferAction32.dll"))
-            assert ctypes.sizeof(Action) == 140
+            assert ctypes.sizeof(Action) == 184
             window.show()
             app.processEvents()
             args.self_test.parent.mkdir(parents=True, exist_ok=True)
             assert window.grab().save(str(args.self_test.with_suffix(".png")))
             window.close()
-            args.self_test.write_text(json.dumps({"gui": "passed", "settings": "passed", "native_assets": "passed", "ipc_size": 140}), encoding="utf-8")
+            args.self_test.write_text(json.dumps({"gui": "passed", "settings": "passed", "native_assets": "passed", "ipc_size": 184}), encoding="utf-8")
         return 0
     try:
         with MonitorLock("settings", namespace="Desktop"):

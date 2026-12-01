@@ -4,6 +4,7 @@ from unittest.mock import Mock, patch
 import unittest
 
 from rfbuffer.effect_layout import SIGNATURES
+from rfbuffer.buffs import BUFFS
 from rfbuffer.policy import Player
 from rfbuffer.source import Observation, Snapshot
 from rfbuffer.target_effects import TargetEffects
@@ -27,13 +28,34 @@ class TargetEffectTests(unittest.TestCase):
         self.effects.clients = {2: (self.reader, Window(20, 2), "oligarh")}
         self.effects.refresh_at = float("inf")
 
-    def observe(self, sample=None, *, present=False, states=None, actor_id=77):
+    def observe(self, sample=None, *, present=False, states=None, actor_id=77, buffs=None):
         current = state()
         with (patch("rfbuffer.target_effects.window_process_id", return_value=2),
               patch("rfbuffer.target_effects.read_state", side_effect=states or [current, current]),
               patch("rfbuffer.target_effects.u32", side_effect=lambda reader, address: 0x30000 if address == 0x233B5F8 else actor_id),
-              patch("rfbuffer.target_effects.read_speed_buff", return_value=present)):
-            return self.effects.enrich(sample or snapshot()).observations[0].player
+              patch("rfbuffer.target_effects.read_speed_buff", return_value=present),
+              patch("rfbuffer.target_effects.read_buff_observations", return_value=buffs)):
+            return self.effects.enrich(sample or snapshot(), multiple_buffs=buffs is not None).observations[0].player
+
+    def test_own_client_replaces_every_buff_independently(self):
+        buffs = {b.id: (b.id in ("accuracy", "dark_shield"), ()) for b in BUFFS}
+        player = self.observe(buffs=buffs)
+        self.assertEqual(player.buffs, buffs)
+        self.assertFalse(player.for_buff("speed").speed_buff)
+        self.assertTrue(player.for_buff("accuracy").speed_buff)
+        self.assertTrue(player.for_buff("dark_shield").speed_buff)
+        self.assertEqual((player.buff_source, player.buff_pid, player.buff_avatar),
+                         ("target_client", 2, 0x30000))
+
+    def test_multibuff_identity_failure_clears_all_effects_and_binding(self):
+        buffs = {b.id: (True, ()) for b in BUFFS}
+        for options in ({"states": [state(location="other")]}, {"actor_id": 78},
+                        {"states": [state(), state(avatar=0x40000)]}):
+            with self.subTest(options=options):
+                player = self.observe(buffs=buffs, **options)
+                self.assertEqual(player.buff_source, "target_client")
+                self.assertEqual((player.buff_pid, player.buff_avatar), (0, 0))
+                self.assertEqual(player.buffs, {b.id: (None, None) for b in BUFFS})
 
     def test_recipient_absence_overrides_stale_positive_after_map_change(self):
         sample = snapshot(True)

@@ -5,10 +5,12 @@ if not defined RFBUFFER_VS exit /b 1
 call "%RFBUFFER_VS%\VC\Auxiliary\Build\vcvars32.bat"
 if errorlevel 1 exit /b 1
 pushd "%~dp0.."
-if not exist out\action mkdir out\action
-cl /nologo /W4 /WX /O2 /MT /LD native\action.cpp /Foout\action\probe.obj /Feout\action\RFBufferAction32.dll /link user32.lib /IMPLIB:out\action\RFBufferAction32.lib
+set "RFBUFFER_ACTION_OUT=out\action"
+if not "%~1"=="" set "RFBUFFER_ACTION_OUT=%~1"
+if not exist "%RFBUFFER_ACTION_OUT%" mkdir "%RFBUFFER_ACTION_OUT%"
+cl /nologo /W4 /WX /O2 /MT /LD native\action.cpp /Fo"%RFBUFFER_ACTION_OUT%\probe.obj" /Fe"%RFBUFFER_ACTION_OUT%\RFBufferAction32.dll" /link user32.lib /IMPLIB:"%RFBUFFER_ACTION_OUT%\RFBufferAction32.lib"
 if errorlevel 1 (popd & exit /b 1)
-cl /nologo /W4 /WX /O2 /MT native\action_loader.cpp /Foout\action\loader.obj /Feout\action\RFBufferAction32.exe /link user32.lib
+cl /nologo /W4 /WX /O2 /MT native\action_loader.cpp /Fo"%RFBUFFER_ACTION_OUT%\loader.obj" /Fe"%RFBUFFER_ACTION_OUT%\RFBufferAction32.exe" /link user32.lib
 set "RFBUFFER_RESULT=%ERRORLEVEL%"
 popd
 exit /b %RFBUFFER_RESULT%

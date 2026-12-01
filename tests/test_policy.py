@@ -130,7 +130,7 @@ class PolicyTests(unittest.TestCase):
         ]:
             with self.subTest(body=body):
                 self.assertTrue(config.requested(body))
-        for body in ["баф", "++", "скорость", "привет", ""]:
+        for body in ["баффало", "++", "скорость", "привет", ""]:
             self.assertFalse(config.requested(body))
 
     def test_keywords_apply_to_body_only(self):

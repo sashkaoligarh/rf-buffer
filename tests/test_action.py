@@ -22,6 +22,66 @@ def source(*, character="JASTIP", guild="Espada", distance=50, row=1, speed=True
 
 
 class ActionTests(unittest.TestCase):
+    def test_switch_between_other_windows_does_not_disable_background_caster(self):
+        game = source()
+        game.window = Mock()
+        outcome = {"transport_returncode": 0, "phase": 2, "callback_matches": True,
+                   "foreground_unchanged": False, "caster_was_foreground": False,
+                   "caster_is_foreground": False, "result": "invoked_unconfirmed",
+                   "invoked": True, "cast_confirmed": False}
+        for change, enabled in (({}, True), ({"caster_is_foreground": True}, False),
+                                ({"phase": 1}, False), ({"callback_matches": False}, False),
+                                ({"transport_returncode": 6}, False), ({"result": "call_fault"}, False)):
+            with self.subTest(change=change):
+                executor = Executor(game)
+                with (patch("rfbuffer.action.prepare", return_value=(Action(), {})),
+                      patch("rfbuffer.action.dispatch", return_value={**outcome, **change})):
+                    result = executor.attempt("oligarh")
+                self.assertEqual(executor.enabled, enabled)
+                self.assertFalse(result["foreground_unchanged"])
+                self.assertFalse(result["cast_confirmed"])
+
+    def test_completed_refusal_survives_unrelated_foreground_change(self):
+        game = source()
+        game.window = Mock()
+        for refusal in ("expired", "busy", "client_cooldown", "wrong_skill", "out_of_range", "target_state_unavailable"):
+            with self.subTest(refusal=refusal):
+                executor = Executor(game)
+                outcome = {"transport_returncode": 0, "phase": 2, "callback_matches": True,
+                           "foreground_unchanged": False, "result": refusal,
+                           "invoked": False, "cast_confirmed": False}
+                with (patch("rfbuffer.action.prepare", return_value=(Action(), {})),
+                      patch("rfbuffer.action.dispatch", return_value=outcome),
+                      patch("rfbuffer.action.time.monotonic", side_effect=[100, 101])):
+                    first = executor.attempt("oligarh")
+                    self.assertTrue(executor.enabled)
+                    second = executor.attempt("oligarh")
+                self.assertFalse(first["invoked"])
+                self.assertFalse(second["invoked"])
+                self.assertFalse(first["foreground_unchanged"])
+
+    def test_foreground_change_or_fault_still_stops_possible_or_uncertain_calls(self):
+        game = source()
+        game.window = Mock()
+        base = {"transport_returncode": 0, "phase": 2, "callback_matches": True,
+                "foreground_unchanged": False, "result": "expired", "invoked": False,
+                "cast_confirmed": False}
+        for changes in ({"result": "invoked_unconfirmed", "invoked": True},
+                        {"transport_returncode": 6}, {"phase": 1}, {"callback_matches": False},
+                        {"result": "read_fault"}, {"result": "call_fault"},
+                        {"result": "layout_mismatch"}, {"result": "unknown"},
+                        {"result": "pending"}, {"result": "validated_only"}):
+            with self.subTest(changes=changes):
+                executor = Executor(game)
+                with (patch("rfbuffer.action.prepare", return_value=(Action(), {})),
+                      patch("rfbuffer.action.dispatch", return_value={**base, **changes}) as dispatch):
+                    outcome = executor.attempt("oligarh")
+                    self.assertFalse(executor.enabled)
+                    self.assertTrue(outcome["executor_stop_reason"])
+                    with self.assertRaises(RuntimeError):
+                        executor.attempt("oligarh")
+                dispatch.assert_called_once()
+
     def test_stale_foreign_buff_does_not_veto_explicit_request(self):
         game = source(speed_buff=True, buff_source="jastip_view")
         game.window = Mock()
@@ -66,7 +126,7 @@ class ActionTests(unittest.TestCase):
         dispatch.assert_not_called()
 
     def test_ipc_layout_and_preparation_do_not_enable_execution(self):
-        self.assertEqual(ctypes.sizeof(Action), 140)
+        self.assertEqual(ctypes.sizeof(Action), 184)
         with patch("rfbuffer.action.u32", return_value=88):
             request, report = prepare(source(), "OLIGARH")
         self.assertEqual((request.avatarId, request.targetId), (88, 77))
