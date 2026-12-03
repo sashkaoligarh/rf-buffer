@@ -88,18 +88,67 @@ class MonitorTests(unittest.TestCase):
                                     120 if b.kind == 2 else 165,
                                     0 if b.id in ("accuracy", "efficiency") else 1) for b in BUFFS}
         samples = []
-        for when in range(1, 12):
+        for when in range(1, 14):
             sample = self.sample(when, 1 if when == 1 else 2, 1 if when == 1 else 2)
             observations = tuple(replace(o, message=replace(o.message, body="all"),
-                                         player=replace(o.player, buffs={b.id: (when >= 10, ()) for b in BUFFS}))
+                                         player=replace(o.player, buffs={b.id: (when >= 12, ()) for b in BUFFS}))
                                  for o in sample.observations)
             samples.append(replace(sample, hotbar=None, skills=skills, observations=observations))
         calls, reports = self.run_sequence(samples, config=Settings(binding_mode="spellbook", buffs=preset_rules()))
         self.assertEqual(calls, [(2 + i * 2 + j, name, buff) for i, buff in enumerate(
-            ("speed", "power", "vision", "dark_shield")) for j, name in enumerate(("First", "Second"))])
+            ("speed", "force_source", "power", "vision", "dark_shield")) for j, name in enumerate(("First", "Second"))])
         self.assertFalse(reports[-1]["pending"])
         self.assertTrue(any(p["status"] == "skill_unavailable" for report in reports for p in report.get("pending", [])))
         self.assertTrue(any(p["buff_id"] == "dark_shield" for report in reports for p in report.get("pending", [])))
+
+    def test_second_recipient_speed_does_not_drop_first_recipients_accuracy(self):
+        from rfbuffer.buffs import BuffRule
+        from rfbuffer.spellbook import LearnedBuff
+
+        config = Settings(binding_mode="spellbook", buffs=(
+            BuffRule("speed"), BuffRule("accuracy", keywords=("точность", "тч"))))
+        self.assertEqual(config.requested_buffs("вв тч"), ("speed", "accuracy"))
+        skills = {key: LearnedBuff(key, 0x50000, 0x60000, 0x70000, 165, 7)
+                  for key in ("speed", "accuracy")}
+        for source in ("target_client", "jastip_view"):
+            with self.subTest(source=source):
+                samples = []
+                for when in (1, 2, 2.4, 3, 3.4, 4, 4.4, 5, 5.4, 6, 7, 8):
+                    sample = self.sample(when, 2 if when >= 2 else 1,
+                                         2 if when >= 2.4 else 1)
+                    observations = []
+                    for i, observation in enumerate(sample.observations):
+                        speed = (2.4 if i == 0 else 3.4) <= when < 8
+                        accuracy = i == 0 and 7 <= when < 8
+                        observations.append(replace(
+                            observation,
+                            message=replace(observation.message, body="вв тч" if i == 0 else "вв"),
+                            player=replace(observation.player, buff_source=source, buffs={
+                                "speed": (speed, (100,) if speed else ()),
+                                "accuracy": (accuracy, (200,) if accuracy else ()),
+                            })))
+                    samples.append(replace(sample, hotbar=None, skills=skills,
+                                           observations=tuple(observations)))
+                outcomes = []
+                for index in (0, 1, 0, None, 0):
+                    if index is None:
+                        outcomes.append({"result": "client_cooldown", "invoked": False,
+                                         "cast_confirmed": False})
+                    else:
+                        outcomes.append({"result": "invoked_unconfirmed", "invoked": True,
+                                         "cast_confirmed": False, "effect_baseline": {
+                                             "source": source, "actor": 0x20000 + index * 0x10000,
+                                             "actor_id": index + 1, "present": False, "revision": (),
+                                         }})
+                calls, reports = self.run_sequence(samples, outcomes=outcomes, config=config)
+                self.assertEqual(calls, [(2, "First", "speed"), (3, "Second", "speed"),
+                                         (4, "First", "accuracy"), (5, "First", "accuracy"),
+                                         (6, "First", "accuracy")])
+                self.assertTrue(any(p["name"] == "First" and p["buff_id"] == "accuracy"
+                                    and p["status"] == "effect_observed"
+                                    for report in reports for p in report.get("pending", [])))
+                self.assertFalse(reports[-1]["pending"])
+                self.assertTrue(reports[-2]["casting_enabled"])
 
     def test_foreign_stale_positive_waits_for_refresh_and_does_not_block_new_request(self):
         samples = []

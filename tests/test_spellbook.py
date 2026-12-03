@@ -58,11 +58,13 @@ def change(memory, address, value):
 
 
 class SpellbookTests(unittest.TestCase):
-    def test_reads_all_six_without_hotbar_or_ui_memory(self):
+    def test_reads_all_seven_without_hotbar_or_ui_memory(self):
         memory, _ = fixture()
         found = read_spellbook(memory)
         self.assertEqual(set(found), {b.id for b in BUFFS})
         self.assertEqual(found["speed"].range_hint, 165)
+        self.assertEqual(found["force_source"].range_hint, 165)
+        self.assertEqual(found["force_source"].level, 1)
         self.assertEqual(found["dark_shield"].range_hint, 120)
         self.assertEqual(found["dark_shield"].level, 1)
 

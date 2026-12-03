@@ -241,7 +241,8 @@ def monitor(args, settings, control=None):
                 status = queue.add(message, sample.when)
                 if status not in ("no_keyword", "ignored_channel_or_self"):
                     logger.info(
-                        "Запрос: %s, %s, %s", message.author, message.channel, status
+                        "Запрос: %s, %s, %s; баффы: %s", message.author, message.channel, status,
+                        ", ".join(settings.requested_buffs(message.body)),
                     )
             players = [o.player for o in sample.observations]
             candidates = queue.candidates(
@@ -286,6 +287,9 @@ def monitor(args, settings, control=None):
                         if status != "already_buffed":
                             logger.info("Попытка: %s [%s], %s; подтверждение баффа отсутствует.",
                                         request.author, BY_ID[request.buff_id].name, status)
+                        if outcome.get("error"):
+                            logger.info("Причина: %s [%s], %s", request.author,
+                                        BY_ID[request.buff_id].name, outcome["error"])
                         if not executor.enabled:
                             logger.warning("Исполнитель остановлен: %s", outcome.get(
                                 "executor_stop_reason", outcome.get("error", "Неопределённый результат вызова")))

@@ -86,8 +86,8 @@ def exercise(window, transport=None):
         assert result["result"] == "wrong_skill" and result["invoked"] is False, result
         assert result["callback_matches"] and no_focus_takeover(result), result
         assert result["phase"] == 2 and result["transport_returncode"] == 0, result
-    for buff_id, mode, skill in ((0, 1, 1), (2, 1, 1), (8, 1, 1), (0xffffffff, 1, 1),
-                                 (1, 2, 1), (7, 0, 1), (7, 1, 0)):
+    for buff_id, mode, skill in ((0, 1, 1), (2, 1, 1), (9, 1, 1), (0xffffffff, 1, 1),
+                                 (1, 2, 1), (7, 0, 1), (7, 1, 0), (8, 0, 1), (8, 1, 0)):
         request = Action()
         request.hotbarRow, request.hotbarSlot = 1, 5
         request.buffId, request.bindingMode, request.buffSkill = buff_id, mode, skill

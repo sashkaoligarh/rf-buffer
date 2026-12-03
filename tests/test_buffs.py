@@ -33,7 +33,7 @@ RANGES = {buff.id: 120 if buff.id == "dark_shield" else 165 for buff in BUFFS}
 class BuffTests(unittest.TestCase):
     def test_native_whitelist_and_fingerprints_are_generated_from_same_catalog(self):
         self.assertEqual(Path("native/buff_catalog.h").read_text(), render())
-        self.assertEqual(len({(b.code, b.kind) for b in BUFFS}), 6)
+        self.assertEqual(len({(b.code, b.kind) for b in BUFFS}), 7)
 
     def test_presets_match_both_languages_and_combined_requests(self):
         config = settings()
@@ -46,6 +46,24 @@ class BuffTests(unittest.TestCase):
         self.assertEqual(config.requested_buffs("баф Точность и Практичность"), ("accuracy", "efficiency"))
         self.assertEqual(config.requested_buffs("Wide Vision, Precision, Dark Shield"),
                          ("vision", "accuracy", "dark_shield"))
+
+    def test_force_source_does_not_request_accuracy_by_contained_alias(self):
+        config = settings()
+        for body in ("Источник Силы", "источник плиз", "баф источник", "TEMPO", "force source"):
+            with self.subTest(body=body):
+                self.assertEqual(config.requested_buffs(body), ("force_source",))
+        self.assertEqual(config.requested_buffs("источник и точн"), ("force_source", "accuracy"))
+        self.assertEqual(config.requested_buffs("точн и источник"), ("force_source", "accuracy"))
+        self.assertEqual(config.requested_buffs("источник точность источник"), ("force_source", "accuracy"))
+        for rules in (tuple(r for r in config.buffs if r.id != "force_source"),
+                      tuple(replace(r, enabled=False) if r.id == "force_source" else r for r in config.buffs)):
+            previous = replace(config, buffs=rules)
+            self.assertEqual(previous.requested_buffs("баф источник"), ())
+            self.assertEqual(previous.requested_buffs("источник точн"), ("accuracy",))
+            self.assertNotIn("force_source", previous.requested_buffs("all"))
+        custom = replace(config, buffs=(BuffRule("force_source", keywords=("магия",)),
+                                        BuffRule("accuracy", keywords=("магия",))))
+        self.assertEqual(custom.requested_buffs("магия"), ("force_source", "accuracy"))
 
     def test_full_request_respects_enabled_set_and_word_boundaries(self):
         config = Settings(binding_mode="spellbook", buffs=(BuffRule("speed"), BuffRule("power", False), BuffRule("vision")))
@@ -77,15 +95,15 @@ class BuffTests(unittest.TestCase):
     def test_full_request_and_spam_keep_independent_original_ttl(self):
         queue = Queue(settings())
         self.assertEqual(queue.add(message(), 0), "queued")
-        self.assertEqual(len(queue.pending), 6)
+        self.assertEqual(len(queue.pending), 7)
         self.assertEqual(queue.add(message(tick=2), 5), "already_queued")
         self.assertEqual({r.received_at for r in queue.pending.values()}, {0})
         candidates = queue.candidates(20, [player()], (0, 0, 0), RANGES)
-        self.assertEqual([status for _, status, _, _ in candidates], ["expired"] * 6)
+        self.assertEqual([status for _, status, _, _ in candidates], ["expired"] * 7)
         self.assertFalse(queue.pending)
 
     def test_full_set_is_not_silently_truncated_when_queue_is_full(self):
-        queue = Queue(settings(max_queue=5))
+        queue = Queue(settings(max_queue=6))
         self.assertEqual(queue.add(message(), 0), "queue_full")
         self.assertFalse(queue.pending)
 

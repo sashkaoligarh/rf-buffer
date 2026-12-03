@@ -39,7 +39,14 @@ def main():
         assert window.save()
         saved = json.loads((Path(temporary) / "settings.json").read_text(encoding="utf-8"))
         assert (saved["hotbar_row"], saved["hotbar_slot"]) == (5, 10)
-        assert saved["binding_mode"] == "spellbook" and len(saved["buffs"]) == 6
+        assert saved["binding_mode"] == "spellbook" and len(saved["buffs"]) == 7
+        assert load_settings(Path(temporary) / "settings.json").requested_buffs("источник силы") == ("force_source",)
+        original_rules = window.buff_settings.rules()
+        window.buff_settings.load(tuple(r for r in original_rules if r.id != "force_source"))
+        assert not window.buff_settings.enabled["force_source"].isChecked()
+        assert window.settings().requested_buffs("источник") == ()
+        assert window.settings().requested_buffs("точн") == ("accuracy",)
+        window.buff_settings.load(original_rules)
         window.buff_settings.words["accuracy"].setText("custom accuracy")
         window.buff_settings.enabled["accuracy"].setChecked(False)
         assert window.save()

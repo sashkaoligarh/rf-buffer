@@ -19,6 +19,9 @@ BUFFS = (
     Buff("speed", 1, "Ускорение", "Тьма · эксперт", 0xF0000005, 1,
          ("вв", "ускорение", "ускор", "скорость", "вело", "velocity", "velo", "speed",
           "acceleration", "haste", "dd", "мудщ")),
+    Buff("force_source", 8, "Источник Силы", "Тьма · ученик", 0xF0000002, 1,
+         ("источник силы", "источниксилы", "источник", "исток", "tempo", "темпо",
+          "force source", "forcesource")),
     Buff("power", 3, "Мощь", "Тьма · эксперт", 0xF0000003, 1,
          ("мощь", "мощ", "сила", "power", "might", "strength")),
     Buff("vision", 4, "Обозрение", "Тьма · эксперт", 0xF0000004, 1,
@@ -54,6 +57,27 @@ class BuffRule:
 
 def preset_rules():
     return tuple(BuffRule(buff.id) for buff in BUFFS)
+
+
+def matched_buffs(body, rules):
+    """Prefer a complete name over another buff's substring inside that name.
+
+    A separate occurrence still counts: 'источник и точн' requests both.
+    Disabled rules participate so 'источник' cannot fall through to Accuracy.
+    Equal matches deliberately remain ambiguous for user-defined shared words.
+    """
+    folded = body.casefold()
+    spans = set()
+    for rule in rules:
+        for word in rule.keywords:
+            word = word.casefold()
+            start = folded.find(word)
+            while start >= 0:
+                spans.add((start, start + len(word), rule.id))
+                start = folded.find(word, start + 1)
+    return {buff_id for start, end, buff_id in spans
+            if not any(other_id != buff_id and left <= start and end <= right
+                       and right - left > end - start for left, right, other_id in spans)}
 
 
 def whole_phrase(body, phrase):

@@ -3,7 +3,7 @@
 import math
 from collections import OrderedDict
 from dataclasses import dataclass, replace
-from .buffs import BuffRule, ALL_KEYWORDS, request_key, whole_phrase
+from .buffs import BUFFS, BuffRule, ALL_KEYWORDS, matched_buffs, request_key, whole_phrase
 
 
 def validate_hotbar_binding(row, slot):
@@ -99,13 +99,16 @@ class Settings:
         return bool(self.requested_buffs(body))
 
     def requested_buffs(self, body):
-        folded = body.casefold()
         enabled = tuple(r for r in self.buffs if r.enabled)
-        specific = tuple(r.id for r in enabled if any(w.casefold() in folded for w in r.keywords))
+        configured = {rule.id for rule in self.buffs}
+        # Missing catalog entries in old settings are disabled, but their names
+        # must still prevent a shorter alias from requesting a different buff.
+        rules = self.buffs + tuple(BuffRule(buff.id, False) for buff in BUFFS if buff.id not in configured)
+        matched = matched_buffs(body, rules)
         # "баф вв" asks for Speed. A bare full-set command asks for all enabled
         # buffs, and must be a whole word/phrase ("small" is not "all").
-        if specific:
-            return specific
+        if matched:
+            return tuple(r.id for r in enabled if r.id in matched)
         return tuple(r.id for r in enabled) if any(whole_phrase(body, w) for w in self.all_keywords) else ()
 
 

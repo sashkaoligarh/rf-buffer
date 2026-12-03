@@ -6,6 +6,7 @@
 struct BuffSpec { DWORD id, code; BYTE kind; const char* name; };
 static const BuffSpec kBuffs[] = {
     {1, 0xf0000005, 1, "\xd3\xf1\xea\xee\xf0\xe5\xed\xe8\xe5"},
+    {8, 0xf0000002, 1, "\xc8\xf1\xf2\xee\xf7\xed\xe8\xea\x20\xd1\xe8\xeb\xfb"},
     {3, 0xf0000003, 1, "\xcc\xee\xf9\xfc"},
     {4, 0xf0000004, 1, "\xce\xe1\xee\xe7\xf0\xe5\xed\xe8\xe5"},
     {5, 0xf0000006, 1, "\xd2\xee\xf7\xed\xee\xf1\xf2\xfc"},
