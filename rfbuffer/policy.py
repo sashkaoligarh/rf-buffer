@@ -153,6 +153,7 @@ class Request:
     received_at: float
     message_key: tuple
     buff_id: str = "speed"
+    batch_id: int = 0
 
     @property
     def key(self):
@@ -170,7 +171,8 @@ class Queue:
         self.last_submitted = {}
         self.attempts = {}
         self.turns = {}
-        self.recipient_turns = {}
+        self.active_batch = None
+        self.next_batch = 0
         self.effect_baselines = {}
         self.consumed = OrderedDict()
         self.last_attempt = -math.inf
@@ -182,7 +184,8 @@ class Queue:
         self.last_submitted.clear()
         self.attempts.clear()
         self.turns.clear()
-        self.recipient_turns.clear()
+        self.active_batch = None
+        self.next_batch = 0
         self.effect_baselines.clear()
         self.consumed.clear()
         self.last_attempt = -math.inf
@@ -209,8 +212,11 @@ class Queue:
             return "queue_full"
         if not fresh:
             return "already_queued" if existing else "already_processed"
+        # New words/messages cannot keep extending the set being served. Only
+        # newly queued buffs join this batch; existing requests keep their TTL.
+        self.next_batch += 1
         for key, buff_id in fresh:
-            self.pending[key] = Request(message.author, now, message.key, buff_id)
+            self.pending[key] = Request(message.author, now, message.key, buff_id, self.next_batch)
         return "queued_waiting_repeat" if any(self.repeat_remaining(k, now) for k, _ in fresh) else "queued"
 
     def repeat_remaining(self, name, now):
@@ -266,11 +272,10 @@ class Queue:
 
     def candidates(self, now, players, origin, radius):
         result = []
-        # Give every eligible recipient a first turn before retries. Stable
-        # ordering within a round preserves arrivals and prevents chat spam
-        # from moving an existing request ahead of other recipients.
+        # Evaluate every request even while another set owns the next action:
+        # effects, expiry and invalid recipients must still be processed.
         for key, request in sorted(self.pending.items(), key=lambda item: (
-                self.turns.get(item[0], 0), self.recipient_turns.get(item[1].author.casefold(), 0))):
+                item[1].batch_id, self.turns.get(item[0], 0))):
             if now - request.received_at >= self.settings.request_ttl:
                 self.consume(key)
                 result.append((request, "expired", None, None))
@@ -297,9 +302,17 @@ class Queue:
             n: t for n, t in self.last_submitted.items()
             if now - t < self.settings.repeat_interval
         }
-        active = {request.author.casefold() for request in self.pending.values()}
-        self.recipient_turns = {name: turns for name, turns in self.recipient_turns.items() if name in active}
-        return result
+        # Keep the recipient's original set through normal waits and retries.
+        # A set with only unreachable/unknown targets yields, without changing
+        # its deadlines or replaying anything already completed. Once another
+        # set starts, a returning older recipient does not interrupt it.
+        ready_batches = {request.batch_id for request, status, _, _ in result
+                         if status in ("eligible", "waiting_effect", "waiting_repeat_interval")}
+        if self.active_batch not in ready_batches:
+            self.active_batch = min(ready_batches, default=None)
+        return [(request, "waiting_recipient" if status == "eligible"
+                 and request.batch_id != self.active_batch else status, player, distance)
+                for request, status, player, distance in result]
 
     def attempted(self, now, name=None):
         self.last_attempt = now
@@ -314,12 +327,11 @@ class Queue:
         """Retain a completed, nonfaulted invocation until an effect is observed.
 
         Retry only after fresh eligibility/effect checks, within the original
-        TTL and a small attempt budget. Rotate behind other waiting recipients.
+        TTL and a small attempt budget. Untried buffs in this set go first.
         Transport-uncertain or faulted calls must never enter this path.
         """
         key = name.casefold()
-        author = self.pending[key].author.casefold()
-        self.recipient_turns[author] = self.recipient_turns.get(author, 0) + 1
+        self.active_batch = self.pending[key].batch_id
         self.last_attempt = now
         self.last_submitted[key] = now
         self.attempts[key] = self.attempts.get(key, 0) + 1
@@ -331,8 +343,7 @@ class Queue:
     def deferred(self, name, now):
         self.last_attempt = now
         key = name.casefold()
-        author = self.pending[key].author.casefold()
-        self.recipient_turns[author] = self.recipient_turns.get(author, 0) + 1
+        self.active_batch = self.pending[key].batch_id
         self.turns[key] = self.turns.get(key, 0) + 1
         self.pending.move_to_end(key)
 

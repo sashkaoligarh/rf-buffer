@@ -132,14 +132,81 @@ class BuffTests(unittest.TestCase):
         states = queue.candidates(3, [player(buffs={"speed": (True, (999,)), "power": (True, (123,))})], (0, 0, 0), RANGES)
         self.assertEqual(states[0][1], "eligible")
 
-    def test_new_recipient_gets_turn_before_rest_of_a_full_set_and_retries(self):
+    def test_new_recipient_waits_for_rest_of_current_set_and_retries(self):
         queue = Queue(settings())
         queue.add(message(author="First"), 0)
         queue.awaiting_effect("first", 1)
         queue.add(message(author="Second"), 1)
         candidates = queue.candidates(3, [player("First"), player("Second")], (0, 0, 0), RANGES)
-        self.assertEqual(candidates[0][0].author, "Second")
-        self.assertEqual(candidates[-1][0].key, "first")
+        self.assertEqual(candidates[0][0].author, "First")
+        self.assertEqual({r.author for r, status, _, _ in candidates if status == "eligible"}, {"First"})
+        self.assertTrue(all(status == "waiting_recipient" for r, status, _, _ in candidates if r.author == "Second"))
+
+    def test_new_buffs_and_spam_do_not_extend_active_batch_or_jump_ahead(self):
+        queue = Queue(settings())
+        queue.add(message("вв точн", "First"), 0)
+        queue.awaiting_effect("first", 1)
+        queue.add(message("вв", "Second"), 1)
+        old = queue.pending[request_key("First", "accuracy")]
+        queue.add(message("вв точн мощь", "First", tick=2), 2)
+        self.assertIs(queue.pending[old.key], old)
+        self.assertNotEqual(queue.pending[request_key("First", "power")].batch_id, old.batch_id)
+        people = [player("First", buff_source="target_client", buffs={
+            "speed": (True, ()), "accuracy": (False, ()), "power": (False, ())}), player("Second")]
+        candidates = queue.candidates(2, people, (0, 0, 0), RANGES)
+        self.assertEqual([(r.author, r.buff_id) for r, state, _, _ in candidates if state == "eligible"],
+                         [("First", "accuracy")])
+        queue.consume(old.key)
+        candidates = queue.candidates(3, people, (0, 0, 0), RANGES)
+        self.assertEqual([(r.author, r.buff_id) for r, state, _, _ in candidates if state == "eligible"],
+                         [("Second", "speed")])
+        self.assertEqual(queue.pending[request_key("First", "power")].received_at, 2)
+
+    def test_unavailable_batch_yields_but_return_does_not_interrupt_next_batch(self):
+        for unavailable in ([], [player("First", xyz=(1000, 0, 0))],
+                            [player("First", buffs={"speed": (None, None), "accuracy": (None, None)})]):
+            with self.subTest(unavailable=unavailable):
+                queue = Queue(settings())
+                queue.add(message("вв точн", "First"), 0)
+                queue.add(message("вв точн", "Second"), .1)
+                queue.awaiting_effect("first", 1)
+                candidates = queue.candidates(2, unavailable + [player("Second")], (0, 0, 0), RANGES)
+                self.assertEqual({r.author for r, state, _, _ in candidates if state == "eligible"}, {"Second"})
+                queue.awaiting_effect("second", 2)
+                candidates = queue.candidates(3, [player("First"), player("Second")], (0, 0, 0), RANGES)
+                self.assertEqual({r.author for r, state, _, _ in candidates if state == "eligible"}, {"Second"})
+                self.assertEqual(queue.pending["first"].received_at, 0)
+
+    def test_waiting_batch_keeps_its_turn_and_ttl_still_releases_it(self):
+        queue = Queue(settings(request_ttl=3))
+        queue.add(message("вв", "First"), 0)
+        queue.awaiting_effect("first", 1)
+        queue.add(message("вв", "Second"), 1)
+        people = [player("First"), player("Second")]
+        states = {r.author: state for r, state, _, _ in queue.candidates(1.5, people, (0, 0, 0), RANGES)}
+        self.assertEqual(states, {"First": "waiting_effect", "Second": "waiting_recipient"})
+        queue.add(message("вв", "First", tick=2), 2)
+        queue.deferred("first", 2)
+        states = {r.author: state for r, state, _, _ in queue.candidates(3, people, (0, 0, 0), RANGES)}
+        self.assertEqual(states, {"First": "expired", "Second": "eligible"})
+        self.assertEqual(queue.pending["second"].received_at, 1)
+
+    def test_short_range_remainder_waits_without_blocking_other_recipient(self):
+        queue = Queue(settings())
+        queue.add(message("вв тщ", "First"), 0)
+        queue.add(message("вв точн", "Second"), .1)
+        first = player("First", xyz=(140, 0, 0), buff_source="target_client")
+        candidates = queue.candidates(0, [first, player("Second")], (0, 0, 0), RANGES)
+        self.assertEqual([(r.author, r.buff_id) for r, state, _, _ in candidates if state == "eligible"],
+                         [("First", "speed")])
+        queue.awaiting_effect("first", 0)
+        first = replace(first, buffs={"speed": (True, ()), "dark_shield": (False, ())})
+        candidates = queue.candidates(1, [first, player("Second")], (0, 0, 0), RANGES)
+        self.assertEqual({r.author for r, state, _, _ in candidates if state == "eligible"}, {"Second"})
+        self.assertIn(request_key("First", "dark_shield"), queue.pending)
+        queue.awaiting_effect("second", 1)
+        candidates = queue.candidates(2, [replace(first, xyz=(100, 0, 0)), player("Second")], (0, 0, 0), RANGES)
+        self.assertEqual({r.author for r, state, _, _ in candidates if state == "eligible"}, {"Second"})
 
     def test_own_effect_skip_unknown_state_and_unlearned_are_per_buff(self):
         queue = Queue(settings())

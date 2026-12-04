@@ -81,27 +81,30 @@ class MonitorTests(unittest.TestCase):
         self.assertFalse(reports[-1]["pending"])
         self.assertFalse(reports[-1]["last_action"]["cast_confirmed"])
 
-    def test_full_sets_interleave_recipients_skip_unlearned_and_finish_each_buff(self):
+    def test_full_sets_finish_one_recipient_before_next_and_skip_unlearned(self):
         from rfbuffer.buffs import BUFFS, preset_rules
         from rfbuffer.spellbook import LearnedBuff
         skills = {b.id: LearnedBuff(b.id, 0x50000, 0x60000, 0x70000,
                                     120 if b.kind == 2 else 165,
                                     0 if b.id in ("accuracy", "efficiency") else 1) for b in BUFFS}
         samples = []
+        learned = ("speed", "force_source", "power", "vision", "dark_shield")
         for when in range(1, 14):
             sample = self.sample(when, 1 if when == 1 else 2, 1 if when == 1 else 2)
             observations = tuple(replace(o, message=replace(o.message, body="all"),
-                                         player=replace(o.player, buffs={b.id: (when >= 12, ()) for b in BUFFS}))
-                                 for o in sample.observations)
+                                         player=replace(o.player, buffs={b.id: (
+                                             b.id in learned and when >= 3 + i * len(learned) + learned.index(b.id),
+                                             ()) for b in BUFFS}))
+                                 for i, o in enumerate(sample.observations))
             samples.append(replace(sample, hotbar=None, skills=skills, observations=observations))
         calls, reports = self.run_sequence(samples, config=Settings(binding_mode="spellbook", buffs=preset_rules()))
-        self.assertEqual(calls, [(2 + i * 2 + j, name, buff) for i, buff in enumerate(
-            ("speed", "force_source", "power", "vision", "dark_shield")) for j, name in enumerate(("First", "Second"))])
+        self.assertEqual(calls, [(2 + i * len(learned) + j, name, buff)
+                                for i, name in enumerate(("First", "Second")) for j, buff in enumerate(learned)])
         self.assertFalse(reports[-1]["pending"])
         self.assertTrue(any(p["status"] == "skill_unavailable" for report in reports for p in report.get("pending", [])))
         self.assertTrue(any(p["buff_id"] == "dark_shield" for report in reports for p in report.get("pending", [])))
 
-    def test_second_recipient_speed_does_not_drop_first_recipients_accuracy(self):
+    def test_second_recipient_waits_for_first_recipients_accuracy_and_retries(self):
         from rfbuffer.buffs import BuffRule
         from rfbuffer.spellbook import LearnedBuff
 
@@ -118,8 +121,8 @@ class MonitorTests(unittest.TestCase):
                                          2 if when >= 2.4 else 1)
                     observations = []
                     for i, observation in enumerate(sample.observations):
-                        speed = (2.4 if i == 0 else 3.4) <= when < 8
-                        accuracy = i == 0 and 7 <= when < 8
+                        speed = (2.4 if i == 0 else 7) <= when < 8
+                        accuracy = i == 0 and 6 <= when < 8
                         observations.append(replace(
                             observation,
                             message=replace(observation.message, body="вв тч" if i == 0 else "вв"),
@@ -130,7 +133,7 @@ class MonitorTests(unittest.TestCase):
                     samples.append(replace(sample, hotbar=None, skills=skills,
                                            observations=tuple(observations)))
                 outcomes = []
-                for index in (0, 1, 0, None, 0):
+                for index in (0, 0, None, 0, 1):
                     if index is None:
                         outcomes.append({"result": "client_cooldown", "invoked": False,
                                          "cast_confirmed": False})
@@ -141,9 +144,9 @@ class MonitorTests(unittest.TestCase):
                                              "actor_id": index + 1, "present": False, "revision": (),
                                          }})
                 calls, reports = self.run_sequence(samples, outcomes=outcomes, config=config)
-                self.assertEqual(calls, [(2, "First", "speed"), (3, "Second", "speed"),
+                self.assertEqual(calls, [(2, "First", "speed"), (3, "First", "accuracy"),
                                          (4, "First", "accuracy"), (5, "First", "accuracy"),
-                                         (6, "First", "accuracy")])
+                                         (6, "Second", "speed")])
                 self.assertTrue(any(p["name"] == "First" and p["buff_id"] == "accuracy"
                                     and p["status"] == "effect_observed"
                                     for report in reports for p in report.get("pending", [])))
@@ -199,18 +202,18 @@ class MonitorTests(unittest.TestCase):
         calls,_=self.run_sequence(samples)
         self.assertEqual(calls,[(2,"First")])
 
-    def test_new_recipient_during_wait_gets_first_turn_before_retry(self):
+    def test_new_recipient_waits_for_current_request_retries(self):
         calls,_=self.run_sequence([
             self.sample(1),self.sample(2,first_tick=2),self.sample(2.4,2,2),
-            self.sample(3,2,2),self.sample(4,2,2),
+            self.sample(3,2,2),self.sample(4,2,2),self.sample(5,2,2,True),
         ])
-        self.assertEqual(calls,[(2,"First"),(3,"Second"),(4,"First")])
+        self.assertEqual(calls,[(2,"First"),(3,"First"),(4,"First"),(5,"Second")])
 
-    def test_burst_of_twelve_gets_first_attempt_each_before_any_retry(self):
+    def test_burst_of_twelve_completed_requests_preserves_fifo(self):
         samples=[]
         for when in range(1,15):
             observations=tuple(Observation(
-                Player(0x20000+i*0x1000,i,f"Player{i}","Espadaa",(1,2,3),False,
+                Player(0x20000+i*0x1000,i,f"Player{i}","Espadaa",(1,2,3),when >= 3+i,
                        buff_source="target_client"),
                 Message((1 if when==1 else 2,),f"Player{i}","вв","local")) for i in range(12))
             samples.append(replace(self.sample(when),observations=observations))
@@ -218,11 +221,11 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual([name for _,name in calls[:12]],[f"Player{i}" for i in range(12)])
         self.assertTrue(all(b[0]-a[0]>=1 for a,b in zip(calls,calls[1:])))
 
-    def test_simultaneous_requests_are_fair_and_stop_after_three_attempts(self):
+    def test_simultaneous_requests_finish_in_fifo_order_with_three_attempt_limit(self):
         calls, reports = self.run_sequence([self.sample(1)] + [
             self.sample(t, 2, 2) for t in range(2, 9)])
-        self.assertEqual(calls, [(2, "First"), (3, "Second"), (4, "First"),
-                                 (5, "Second"), (6, "First"), (7, "Second")])
+        self.assertEqual(calls, [(2, "First"), (3, "First"), (4, "First"),
+                                 (5, "Second"), (6, "Second"), (7, "Second")])
         self.assertTrue(all(b[0] - a[0] >= 1 for a, b in zip(calls, calls[1:])))
         self.assertEqual(reports[-1]["pending"][0]["status"], "attempts_exhausted")
 

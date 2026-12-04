@@ -100,7 +100,9 @@ class TransportTests(unittest.TestCase):
         while bridge.process is None and time.monotonic() < until:
             time.sleep(.01)
         self.assertIsNotNone(bridge.process)
-        bridge.STARTUP_TIMEOUT = 0
+        # Windows may report the same monotonic tick as start(); explicitly
+        # place startup in the past instead of relying on a positive delta.
+        bridge._started -= bridge.STARTUP_TIMEOUT + 1
         bridge.poll()
         self.assertIn('startup timed out', bridge.error)
         self.assertIsNotNone(bridge.process.poll())

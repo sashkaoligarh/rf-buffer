@@ -45,6 +45,7 @@ REASONS = {
     "range_unverified": "Дальность умения не проверена",
     "waiting_repeat_interval": "Ожидает заданную паузу",
     "waiting_cast_interval": "Ожидает откат",
+    "waiting_recipient": "Ожидает завершения набора другого игрока",
     "waiting_effect": "Ожидает появления эффекта",
     "effect_observed": "Эффект найден на цели",
     "attempts_exhausted": "Эффект не обнаружен после трёх попыток; нужна новая просьба",

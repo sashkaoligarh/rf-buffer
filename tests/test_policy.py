@@ -76,14 +76,18 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(queue.attempts)
         self.assertEqual(queue.add(msg(), 4), "already_processed")
 
-    def test_waiting_invocation_rotates_behind_other_recipients(self):
+    def test_storage_rotation_does_not_change_batch_service_order(self):
         queue = Queue(Settings())
         for name in ("First", "Second", "Third"):
             queue.add(msg(author=name), 0)
         queue.awaiting_effect("First", 1)
         self.assertEqual(list(queue.pending), ["second", "third", "first"])
+        states = {r.author: state for r, state, _, _ in queue.candidates(
+            2, [player(name=name) for name in ("First", "Second", "Third")], (0, 0, 0), 165)}
+        self.assertEqual(states, {"First": "eligible", "Second": "waiting_recipient", "Third": "waiting_recipient"})
+        queue.consume("First")
         queue.deferred("Second", 2)
-        self.assertEqual(list(queue.pending), ["third", "first", "second"])
+        self.assertEqual(list(queue.pending), ["third", "second"])
         self.assertEqual(queue.pending["second"].received_at, 0)
 
     def test_unknown_effect_and_expired_request_never_retry(self):

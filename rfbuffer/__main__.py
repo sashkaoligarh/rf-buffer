@@ -297,6 +297,8 @@ def monitor(args, settings, control=None):
                     {
                         "name": request.author,
                         "buff_id": request.buff_id,
+                        "batch_id": request.batch_id,
+                        "request_age_seconds": round(sample.when - request.received_at, 2),
                         "skill": BY_ID[request.buff_id].name,
                         "status": status,
                         "retry_after_seconds": round(queue.repeat_remaining(key, sample.when), 2)
